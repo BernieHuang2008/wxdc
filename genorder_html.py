@@ -1,3 +1,5 @@
+from html import escape
+
 from config_utils import WEB_BASE_URL
 
 def generate_html_table(data, user_no, base_date, output_filename):
@@ -51,3 +53,32 @@ def generate_html_table(data, user_no, base_date, output_filename):
     """
 
     return html_body
+
+
+def generate_failure_html(data, user_no, base_date, output_filename, message, failed_items):
+    """Failure notification that still shows every planned dish.
+
+    The submission may be rejected before the ordering system returns any
+    detail rows, so rely on the planned ``auto_order`` data for the table and
+    append the failed/dish details separately.
+    """
+    body = generate_html_table(data, user_no, base_date, output_filename)
+    if failed_items:
+        rows = "".join(
+            f"<li>{escape(str(item.get('date', '')))} "
+            f"{escape(str(item.get('meal_label', '')))} - "
+            f"{escape(str(item.get('name', '')))}"
+            f" ({escape(str(item.get('reason', '')))})</li>"
+            for item in failed_items
+        )
+        failed_html = f"<p>以下菜品未能成功提交：</p><ul>{rows}</ul>"
+    else:
+        failed_html = "<p>未能获取失败菜品明细。</p>"
+
+    body += (
+        f"<hr><h2>自动提交未完全成功 - {escape(str(user_no))}</h2>"
+        f"<p>{escape(str(message))}</p>"
+        f"{failed_html}"
+        f"<p>请登录系统查看并手动重试。</p>"
+    )
+    return body

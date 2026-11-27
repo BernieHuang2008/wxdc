@@ -508,15 +508,11 @@ def run_one(user_file, week="current"):
 
             user_email = user_data.get("email")
             if user_email:
-                failed_rows = "".join(
-                    f"<li>{item.get('date')} {item.get('meal_label')} - {item.get('name')}</li>"
-                    for item in failed_items
-                )
-                body = (
-                    f"<h1>自动提交未完全成功 - {user_no}</h1>"
-                    f"<p>{message}</p>"
-                    f"<ul>{failed_rows}</ul>"
-                    f"<p>请登录系统查看并手动重试。</p>"
+                # Always render the full planned order so the notification
+                # still shows every dish even when the submission failed
+                # before the ordering system returned detail rows.
+                body = genorder_html.generate_failure_html(
+                    data, user_no, target_monday, output_filename, message, failed_items
                 )
                 send_email(f"自动订餐自动提交失败 - {user_no}", body, user_email)
 

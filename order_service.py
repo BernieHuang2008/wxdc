@@ -107,6 +107,10 @@ def _failed_payload(item, reason):
     }
 
 
+def _failed_payloads(items, reason):
+    return [_failed_payload(item, reason) for item in items]
+
+
 def submit_pending_order(user_data, data):
     """Submit all dishes in a pending order and verify them remotely.
 
@@ -130,7 +134,11 @@ def submit_pending_order(user_data, data):
 
             if response.status_code != 200 or not wxapi.response_is_success(payload):
                 detail = response.text[:300]
-                return False, f"订餐系统返回错误: HTTP {response.status_code} {detail}", []
+                # The whole submission was rejected, so none of the intended
+                # dishes were placed.  Return them as failures instead of an
+                # empty list so the notification email can list every dish.
+                failed_items = _failed_payloads(intended, "submit_failed")
+                return False, f"订餐系统返回错误: HTTP {response.status_code} {detail}", failed_items
 
             failed = _confirm_with_retry(authinfo, intended, starttime, endtime)
             failed_items = [_failed_payload(item, "not_confirmed") for item in failed]
@@ -144,7 +152,7 @@ def submit_pending_order(user_data, data):
             return True, "订单已提交并在订餐系统中确认成功。", []
     except Exception as exc:
         logging.exception("Order submission failed")
-        return False, f"提交订单失败: {exc}", []
+        return False, f"提交订单失败: {exc}", _failed_payloads(intended, "submit_error")
 
 
 def _normalize_desired(meal_items, menu, allow_unknown_id=False):
