@@ -88,9 +88,9 @@ def get_user_name(authinfo, timeout=DEFAULT_TIMEOUT):
 
     url = f"{API_BASE_URL}/api/wechat/getUserInfo"
     headers = _headers(authinfo, referer="http://wxdc.szsy.cn/order/mine")
-    headers.pop("Content-Length", None)
     try:
-        response = requests.get(
+        # getUserInfo only accepts POST (GET returns "不支持GET请求方法").
+        response = requests.post(
             url,
             params={"empId": emp_id, "empType": emp_type},
             headers=headers,
@@ -101,8 +101,18 @@ def get_user_name(authinfo, timeout=DEFAULT_TIMEOUT):
         logging.warning("Failed to fetch user name: %s", exc)
         return ""
 
-    result = data.get("result") or {}
-    return str(result.get("name") or "").strip()
+    if not data.get("success", True):
+        logging.warning("getUserInfo failed: %s", data.get("message"))
+        return ""
+
+    result = data.get("result")
+    if not isinstance(result, dict):
+        logging.warning("getUserInfo returned unexpected result for empId=%s", emp_id)
+        return ""
+    name = str(result.get("name") or "").strip()
+    if not name:
+        logging.warning("getUserInfo returned no name (empId=%s)", emp_id)
+    return name
 
 
 def get_order_list(authinfo, starttime, endtime, page=1, querytype=0, orderstatus=""):

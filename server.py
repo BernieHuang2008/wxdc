@@ -260,7 +260,9 @@ def index():
     user_no = check_perm()
     if not user_no:
         return render_template('login.html')
-    user_data, _ = load_user_data(user_no)
+    user_data, user_file = load_user_data(user_no)
+    if user_data is not None:
+        user_data = register.ensure_user_name(user_data, user_file)
     return render_template(
         'index.html',
         user_no=user_no,

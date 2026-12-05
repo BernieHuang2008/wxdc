@@ -1,5 +1,6 @@
 import json
 import os
+import time
 
 from config_utils import (
     USERS_DIR,
@@ -45,6 +46,41 @@ def check_account(userno, pwd):
     except Exception as e:
         print(f"Account validation failed: {e}")
         return False, ""
+
+
+NAME_FETCH_RETRY_SECONDS = 6 * 60 * 60
+
+
+def ensure_user_name(user_data, user_file):
+    """Best-effort fetch and persist the real name for an existing account.
+
+    Existing sessions keep a long-lived cookie, so they never hit the login
+    path again. This lets the homepage fill in the name without forcing a
+    re-login, while throttling retries when the lookup fails.
+    """
+    if not isinstance(user_data, dict) or user_data.get("name"):
+        return user_data
+    if not user_data.get("pwd"):
+        return user_data
+
+    now = time.time()
+    try:
+        last = float(user_data.get("name_fetch_at") or 0)
+    except (TypeError, ValueError):
+        last = 0
+    if now - last < NAME_FETCH_RETRY_SECONDS:
+        return user_data
+
+    user_data["name_fetch_at"] = int(now)
+    ok, name = check_account(user_data.get("UserNO"), user_data.get("pwd"))
+    if ok and name:
+        user_data["name"] = name
+    try:
+        with open(user_file, "w", encoding="utf-8") as f:
+            json.dump(user_data, f, ensure_ascii=False, indent=4)
+    except OSError:
+        pass
+    return user_data
 
 
 def login_or_register(userno, pwd):
