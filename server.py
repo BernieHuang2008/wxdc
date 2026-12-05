@@ -74,6 +74,7 @@ AI_ENDPOINTS = {
     'add_date',
     'delete_date',
     'config_req',
+    'api_debug_prompt',
 }
 
 
@@ -772,6 +773,40 @@ def config_req():
     content = user_data.get('req', '')
 
     return render_template('config_req.html', content=content)
+
+
+@app.route('/api/debug_prompt', methods=['POST'])
+def api_debug_prompt():
+    """Assemble the ordering prompt so the browser can forward it to DeepSeek.
+
+    No LLM/API call is made here; only the current rule and the latest week's
+    menu are combined into a prompt string.
+    """
+    user_no = check_perm()
+    if not user_no:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+
+    user_data, _ = load_user_data(user_no)
+    if user_data is None:
+        return jsonify({'success': False, 'message': 'User not found.'}), 404
+
+    payload = request.get_json(silent=True) or request.form
+    requirement = payload.get('content')
+    if requirement is None:
+        requirement = user_data.get('req', '')
+
+    import wxdc
+
+    try:
+        prompt = wxdc.build_debug_prompt(user_data, requirement=requirement)
+    except Exception:
+        app.logger.exception("Failed to build debug prompt for %s", user_no)
+        return jsonify({
+            'success': False,
+            'message': '生成调试提示词失败，请稍后重试。',
+        }), 500
+
+    return jsonify({'success': True, 'prompt': prompt})
 
 QFAN_SLOT_COUNT = 2
 QFAN_WISHES_PER_SLOT = 3

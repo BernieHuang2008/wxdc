@@ -34,9 +34,85 @@
             <div class="mb-2">
                 <textarea class="form-control" name="content" rows="12">{{ content }}</textarea>
             </div>
-            <button type="submit" class="btn btn-primary btn-sm">保存</button>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <button type="submit" class="btn btn-primary btn-sm">保存</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="debugPromptBtn">
+                    调试
+                    <span class="info-tip" tabindex="0">i<span class="info-tip-text">把当前的订餐规则、系统提示词和最近一周的菜单拼成完整的提示词，用你自己的 DeepSeek 网页账号去询问，不消耗服务器 API。</span></span>
+                </button>
+                <span id="debugStatus" class="small text-muted"></span>
+            </div>
         </form>
     </div>
     <script src="/static/ui.js"></script>
+    <script>
+        (function () {
+            const debugBtn = document.getElementById('debugPromptBtn');
+            const debugStatus = document.getElementById('debugStatus');
+            const ruleTextarea = document.querySelector('textarea[name="content"]');
+
+            function setDebugStatus(text, kind) {
+                debugStatus.textContent = text || '';
+                debugStatus.className = 'small ' + (kind === 'error' ? 'text-danger' : (kind === 'success' ? 'text-success' : 'text-muted'));
+            }
+
+            debugBtn.addEventListener('click', async function () {
+                // Open the tab synchronously so popup blockers allow it, then
+                // fill in the URL once the prompt is ready.
+                const deepseekWindow = window.open('about:blank', '_blank');
+                if (deepseekWindow) {
+                    try { deepseekWindow.opener = null; } catch (err) {}
+                }
+
+                debugBtn.disabled = true;
+                setDebugStatus('正在生成调试提示词...');
+
+                try {
+                    const response = await fetch('/api/debug_prompt', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ content: ruleTextarea.value })
+                    });
+                    const result = await response.json();
+                    if (!response.ok || !result.success) {
+                        throw new Error(result.message || '生成失败');
+                    }
+
+                    const prompt = result.prompt || '';
+
+                    let copied = false;
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        try {
+                            await navigator.clipboard.writeText(prompt);
+                            copied = true;
+                        } catch (err) {
+                            copied = false;
+                        }
+                    }
+
+                    const url = 'https://chat.deepseek.com/?q=' + encodeURIComponent(prompt);
+                    if (deepseekWindow) {
+                        deepseekWindow.location.href = url;
+                    } else {
+                        window.open(url, '_blank', 'noopener');
+                    }
+
+                    setDebugStatus(
+                        copied
+                            ? '已复制完整提示词并打开 DeepSeek，粘贴后发送即可。'
+                            : '已打开 DeepSeek，请粘贴提示词后发送。',
+                        'success'
+                    );
+                } catch (error) {
+                    if (deepseekWindow) {
+                        try { deepseekWindow.close(); } catch (err) {}
+                    }
+                    setDebugStatus(error.message || '生成失败', 'error');
+                } finally {
+                    debugBtn.disabled = false;
+                }
+            });
+        })();
+    </script>
 </body>
 </html>

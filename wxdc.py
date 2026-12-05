@@ -246,7 +246,7 @@ class AutoOrder:
 
         return new_foodlist
     
-    def auto_order_week(self, weekly_data):
+    def build_prompt_menus(self, weekly_data):
         prompt_menus = {}
         for day_key, day_info in weekly_data.items():
             date_str = day_info["date"]
@@ -257,8 +257,12 @@ class AutoOrder:
                     prompt_menus[date_str][meal] = self.organize_menu(menu_info[meal])
                 else:
                     prompt_menus[date_str][meal] = []
+        return prompt_menus
 
-        prompt = f"""
+    def build_prompt(self, weekly_data):
+        """Assemble the full ordering prompt for ``weekly_data`` without calling the LLM."""
+        prompt_menus = self.build_prompt_menus(weekly_data)
+        return f"""
         你是一个食堂自动订餐系统，需要根据用户的需求以及一周的菜单，一次性为一周完成订餐。订餐结果请返回JSON格式。以日期为键，值为各餐的订餐列表（内容包括：所定餐品的id, name, price）。
         例如：
         # EXAMPLE JSON OUTPUT
@@ -288,6 +292,9 @@ class AutoOrder:
         # Weekly Canteen Menu:
         {json.dumps(prompt_menus, ensure_ascii=False)}
         """
+
+    def auto_order_week(self, weekly_data):
+        prompt = self.build_prompt(weekly_data)
 
         logging.info("Prompt to LLM: %s", prompt)
 
@@ -323,6 +330,78 @@ class AutoOrder:
                     day_info["auto_order"][meal] = valid_orders
 
         return True
+
+
+def gather_week_menus_for_prompt(user_data, target_monday=None):
+    """Collect a full week of menus (keyed by date) for a user.
+
+    The stored shared menu for the target week is used when available so that
+    a debug run usually does not need to touch the school system at all.
+    """
+    if target_monday is None:
+        target_monday = date.today() + timedelta(days=(7 - date.today().weekday()))
+    week_key = target_monday.isoformat()
+
+    week_day_menus = menu_store.load_week_menus(week_key)
+    if not week_day_menus:
+        user_no = user_data.get("UserNO")
+        authinfo = AuthInfo()
+        authinfo.user_no = user_no
+        try:
+            BindWeChat(
+                open_id=authinfo.openid,
+                userno=user_no,
+                pwd=user_data.get("pwd"),
+            )
+            authinfo.auth_by_openid()
+            authinfo.jsessionid = user_data.get("jsessionid")
+            if not authinfo.token:
+                raise RuntimeError("Authentication failed: empty token")
+            for offset in range(7):
+                menu_date = target_monday + timedelta(days=offset)
+                canteen_menu = get_canteen_menu(menu_date.isoformat(), authinfo)
+                menu = canteen_menu.menu or {}
+                week_day_menus[menu_date.isoformat()] = {
+                    "breakfastorders": menu.get("breakfastorders", []),
+                    "lunchorders": menu.get("lunchorders", []),
+                    "supperorders": menu.get("supperorders", []),
+                }
+        finally:
+            try:
+                UnBindWeChat(
+                    userno=authinfo.user_no,
+                    jsessionid=authinfo.jsessionid,
+                    x_access_token=authinfo.token,
+                    center_id=authinfo.center_id,
+                )
+            except Exception:
+                logging.exception("Failed to unbind WeChat after debug menu fetch")
+
+    weekly_data = {}
+    for offset in range(7):
+        menu_date = target_monday + timedelta(days=offset)
+        day_menu = week_day_menus.get(menu_date.isoformat(), {}) or {}
+        weekly_data[str(offset + 1)] = {
+            "date": menu_date.isoformat(),
+            "menu": {
+                "breakfastorders": day_menu.get("breakfastorders", []),
+                "lunchorders": day_menu.get("lunchorders", []),
+                "supperorders": day_menu.get("supperorders", []),
+            },
+        }
+    return weekly_data
+
+
+def build_debug_prompt(user_data, requirement=None):
+    """Build the auto-ordering prompt without calling any LLM.
+
+    This lets the browser hand the exact prompt off to DeepSeek using the
+    user's own web account instead of the server's API token.
+    """
+    weekly_data = gather_week_menus_for_prompt(user_data)
+    auto_order = AutoOrder()
+    auto_order.requirement = requirement if requirement is not None else user_data.get("req", "")
+    return auto_order.build_prompt(weekly_data)
 
 
 canteen_menu_lazy_fetch_cache = {}
