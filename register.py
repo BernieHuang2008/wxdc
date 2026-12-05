@@ -6,14 +6,9 @@ from config_utils import (
     USERS_DIR,
     WECHAT_CENTER_ID,
     WECHAT_JSESSIONID,
-    WEB_BASE_URL,
 )
-from email_utils import send_email
 from wxdc import AuthInfo
 from wxdc_bind import BindWeChat, UnBindWeChat
-
-
-reg_email_pending_list = {}
 
 
 def check_account(userno, pwd):
@@ -50,47 +45,44 @@ def check_account(userno, pwd):
         return False
 
 
-def send_reg_email(userno, pwd, email):
-    if check_account(userno, pwd):
-        subject = "自动订餐系统-激活邮件"
-        body = (
-            "<h1>激活邮件</h1>"
-            "<p>请点击以下链接激活您的自动订餐账户：</p>"
-            "<a href='" + WEB_BASE_URL + "/set_user_no?user_no=" + userno + "'>激活账户</a>"
-        )
-        reg_email_pending_list[userno] = {
-            "userno": userno,
-            "pwd": pwd,
-            "email": email,
-        }
-        send_email(subject, body, email)
-        return True
-    else:
+def login_or_register(userno, pwd):
+    """Validate the account with the ordering system, then create/update the user.
+
+    The user is only created (or updated) when the Bind API confirms that the
+    student id and password are valid. Otherwise nothing is written.
+    """
+    if not check_account(userno, pwd):
         return False
-
-
-def register(userno):
-    userno = reg_email_pending_list[userno]["userno"]
-    pwd = reg_email_pending_list[userno]["pwd"]
-    email = reg_email_pending_list[userno]["email"]
-
-    print("Account is valid and WeChat binding/unbinding succeeded.")
 
     os.makedirs(USERS_DIR, exist_ok=True)
     file_path = os.path.join(USERS_DIR, f"{userno}.json")
-    user_config = {
-        "UserNO": userno,
-        "center_id": WECHAT_CENTER_ID,
-        "pwd": pwd,
-        "jsessionid": WECHAT_JSESSIONID,
-        "req": REQ_FILE.read_text(encoding="utf-8") if REQ_FILE.exists() else "",
-        "spec_conf_date": "",
-        "order_date": {},
-        "email": email,
-        "qfan": False,
-        "qfan_slots": [["", "", ""], ["", "", ""]],
-    }
+
+    if os.path.exists(file_path):
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                user_config = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            user_config = {}
+        user_config["UserNO"] = userno
+        user_config["pwd"] = pwd
+        user_config.setdefault("center_id", WECHAT_CENTER_ID)
+        user_config.setdefault("jsessionid", WECHAT_JSESSIONID)
+    else:
+        user_config = {
+            "UserNO": userno,
+            "center_id": WECHAT_CENTER_ID,
+            "pwd": pwd,
+            "jsessionid": WECHAT_JSESSIONID,
+            "req": REQ_FILE.read_text(encoding="utf-8") if REQ_FILE.exists() else "",
+            "spec_conf_date": "",
+            "order_date": {},
+            "email": "",
+            "qfan": False,
+            "qfan_slots": [["", "", ""], ["", "", ""]],
+        }
 
     with open(file_path, "w", encoding="utf-8") as f:
         json.dump(user_config, f, ensure_ascii=False, indent=4)
+
     print(f"配置文件已生成: {file_path}")
+    return True

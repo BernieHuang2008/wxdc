@@ -10,38 +10,52 @@ import register
 import menu_store
 import order_service
 import wxapi
-from config_utils import APP_PORT, APP_SECRET_KEY, PENDING_ORDERS_DIR, REQ_FILE, SPEC_CONF_DATE_FILE, TOKEN_FILE, USERS_DIR
+from config_utils import APP_PORT, APP_SECRET_KEY, PENDING_ORDERS_DIR, REQ_FILE, SPEC_CONF_DATE_FILE, USERS_DIR
 
 app = Flask(__name__)
 app.secret_key = APP_SECRET_KEY  # Needed for flash messages
 
+LOGIN_COOKIE_MAX_AGE = 60 * 60 * 24 * 365 * 100
+USER_NO_PATTERN = re.compile(r'[0-9A-Za-z_]+')
+
 
 def check_perm(filename=None):
     """
-    if the user (and its auth token) in 'request' environment
-    is authorized to access the given filename, return the user_no if have.
+    if the user (student id + password) stored in the request cookies
+    matches the saved user config, return the user_no. Otherwise return False.
     """
+    user_no = request.cookies.get('user_no')
+    password = request.cookies.get('pwd')
+
+    if not user_no or password is None:
+        return False
+    if USER_NO_PATTERN.fullmatch(user_no) is None:
+        return False
+
+    user_data, _ = load_user_data(user_no)
+    if user_data is None or user_data.get('pwd') != password:
+        return False
+
     if filename is not None:
         validation = re.fullmatch(r'order_(\d{7})_\d{4}-\d{2}-\d{2}\.json', filename)  # Basic validation
         if validation is None:
             # TODO security alert
             return False
 
-        if validation.group(1) != request.cookies.get('user_no'):
+        if validation.group(1) != user_no:
             # TODO security alert
             return False
 
-    # TODO: More checks instead of only checking cookie.
-
-    return request.cookies.get('user_no')
+    return user_no
 
 
 PUBLIC_ENDPOINTS = {
     'index',
     'help_page',
-    'set_user_no',
+    'login_page',
+    'api_login',
+    'logout',
     'register_page',
-    'api_register',
     'static',
 }
 
@@ -51,7 +65,9 @@ def enforce_auth():
     if request.endpoint is None or request.endpoint in PUBLIC_ENDPOINTS:
         return None
     if not check_perm():
-        return "Unauthorized: 请先通过微信激活链接登录。", 403
+        if request.path.startswith('/api/') or request.path.startswith('/submit_order'):
+            return jsonify({'success': False, 'message': 'Unauthorized'}), 401
+        return redirect(url_for('index'))
     return None
 
 
@@ -211,52 +227,55 @@ def latest_orders():
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    user_no = check_perm()
+    if not user_no:
+        return render_template('login.html')
+    return render_template('index.html', user_no=user_no)
+
+
+@app.route('/login')
+def login_page():
+    return render_template('login.html')
+
+
+@app.route('/api/login', methods=['POST'])
+def api_login():
+    data = request.get_json(silent=True) or request.form
+    student_id = str(data.get('studentId') or '').strip()
+    password = data.get('password')
+    password = '' if password is None else str(password)
+
+    if not student_id or not password:
+        return jsonify({'success': False, 'message': '请输入学号和密码'}), 400
+    if USER_NO_PATTERN.fullmatch(student_id) is None:
+        return jsonify({'success': False, 'message': '学号格式不正确'}), 400
+
+    # Always validate against the school ordering system. Users are only created
+    # or updated when the Bind API confirms the credentials are valid.
+    if not register.login_or_register(student_id, password):
+        return jsonify({'success': False, 'message': '学号或密码错误'}), 401
+
+    response = jsonify({'success': True, 'message': '登录成功', 'user_no': student_id})
+    response.set_cookie(
+        'user_no', student_id, max_age=LOGIN_COOKIE_MAX_AGE, secure=True, samesite='Lax'
+    )
+    response.set_cookie(
+        'pwd', password, max_age=LOGIN_COOKIE_MAX_AGE, secure=True, samesite='Lax'
+    )
+    return response
+
+
+@app.route('/logout')
+def logout():
+    response = redirect(url_for('index'))
+    response.delete_cookie('user_no', secure=True, samesite='Lax')
+    response.delete_cookie('pwd', secure=True, samesite='Lax')
+    return response
 
 
 @app.route('/help')
 def help_page():
     return send_from_directory(os.path.dirname(os.path.abspath(__file__)), 'USER_MANUAL.html')
-
-
-@app.route('/set_user_no')
-def set_user_no():
-    token = request.args.get('token')
-    if not token:
-        return "Please provide a token parameter, e.g., ?token=xxx", 400
-    
-    user_no = None
-    if os.path.exists(TOKEN_FILE):
-        lines = []
-        with open(TOKEN_FILE, 'r', encoding='utf-8') as f:
-            lines = f.readlines()
-            
-        remaining_lines = []
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-            parts = line.split(',', 1)
-            if len(parts) == 2 and parts[0] == token:
-                user_no = parts[1]
-                # 找到匹配的 token，不将其加回 remaining_lines，实现一次性消费
-            else:
-                remaining_lines.append(line)
-                
-        # 写回未使用的 token
-        with open(TOKEN_FILE, 'w', encoding='utf-8') as f:
-            f.write("\n".join(remaining_lines) + ("\n" if remaining_lines else ""))
-            
-    if not user_no:
-        return "Token 无效或已过期（每个激活链接只能使用一次）。", 400
-    
-    if hasattr(register, 'reg_email_pending_list') and user_no in register.reg_email_pending_list:
-        register.register(user_no)
-    
-    response = redirect("/")
-    # Set cookie to expire in 100 years
-    response.set_cookie('user_no', user_no, max_age=60*60*24*365*100)
-    return response
 
 @app.route('/pending_orders')
 def list_pending_orders():
@@ -982,28 +1001,8 @@ def api_orders_apply():
 
 @app.route('/register')
 def register_page():
-    return render_template('register.html')
+    return redirect(url_for('index'))
 
-@app.route('/api/register', methods=['POST'])
-def api_register():
-    data = request.get_json()
-    if not data:
-        return jsonify({"success": False, "message": "No data provided"}), 400
-        
-    student_id = data.get('studentId')
-    password = data.get('password')
-    email = data.get('email')
-
-    if student_id in register.reg_email_pending_list:
-        return jsonify({"success": False, "message": "This student ID is already pending registration. Please check your email."}), 400
-
-    if student_id in get_all_users():
-        return redirect("/set_user_no?user_no=" + student_id)
-    
-    if register.send_reg_email(student_id, password, email):
-        return jsonify({"success": True, "message": "Registration email sent. Please check your email."})
-    else:
-        return jsonify({"success": False, "message": "Failed to send registration email."}), 500
 
 if __name__ == '__main__':
     app.run("0.0.0.0", debug=True, port=APP_PORT)
