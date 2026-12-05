@@ -265,15 +265,20 @@ def wechat_session(user_data, bind=True):
     user_no = user_data.get("UserNO")
     jsessionid = user_data.get("jsessionid")
 
+    authinfo = AuthInfo()
+    authinfo.user_no = user_no
+
     if bind:
         try:
-            BindWeChat(userno=user_no, pwd=user_data.get("pwd"))
+            BindWeChat(
+                open_id=authinfo.openid,
+                userno=user_no,
+                pwd=user_data.get("pwd"),
+            )
         except Exception as exc:  # keep behaviour of existing place_order
             logging.warning("Failed to bind WeChat: %s", exc)
 
-    authinfo = AuthInfo()
-    authinfo.user_no = user_no
-    authinfo.auth_by_openid(user_data.get("open_id"))
+    authinfo.auth_by_openid()
     authinfo.jsessionid = jsessionid
     if user_data.get("center_id"):
         authinfo.center_id = str(user_data.get("center_id"))

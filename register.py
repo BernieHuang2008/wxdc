@@ -6,7 +6,6 @@ from config_utils import (
     USERS_DIR,
     WECHAT_CENTER_ID,
     WECHAT_JSESSIONID,
-    WECHAT_OPEN_ID,
     WEB_BASE_URL,
 )
 from email_utils import send_email
@@ -21,17 +20,15 @@ def check_account(userno, pwd):
     user_data = {
         "UserNO": userno,
         "pwd": pwd,
-        "openid": WECHAT_OPEN_ID,
         "jsessionid": WECHAT_JSESSIONID,
         "center_id": WECHAT_CENTER_ID,
     }
 
     try:
-        BindWeChat(userno=userno, pwd=pwd)
-
         authinfo = AuthInfo()
         authinfo.user_no = userno
-        authinfo.auth_by_openid(user_data.get("openid"))
+        BindWeChat(open_id=authinfo.openid, userno=userno, pwd=pwd)
+        authinfo.auth_by_openid()
         authinfo.jsessionid = user_data.get("jsessionid")
         if "center_id" in user_data:
             authinfo.center_id = user_data.get("center_id")
@@ -85,12 +82,13 @@ def register(userno):
         "UserNO": userno,
         "center_id": WECHAT_CENTER_ID,
         "pwd": pwd,
-        "open_id": WECHAT_OPEN_ID,
         "jsessionid": WECHAT_JSESSIONID,
         "req": REQ_FILE.read_text(encoding="utf-8") if REQ_FILE.exists() else "",
         "spec_conf_date": "",
         "order_date": {},
         "email": email,
+        "qfan": False,
+        "qfan_slots": [["", "", ""], ["", "", ""]],
     }
 
     with open(file_path, "w", encoding="utf-8") as f:

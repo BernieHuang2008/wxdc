@@ -1,9 +1,12 @@
+import random
+import string
+
 import requests
 import base64
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.backends import default_backend
-from config_utils import API_BASE_URL, WECHAT_BIND_PASSWORD, WECHAT_CENTER_ID, WECHAT_DEFAULT_TOKEN, WECHAT_DEFAULT_USER_NO, WECHAT_JSESSIONID, WECHAT_OPEN_ID
+from config_utils import API_BASE_URL, WECHAT_BIND_PASSWORD, WECHAT_CENTER_ID, WECHAT_DEFAULT_TOKEN, WECHAT_DEFAULT_USER_NO, WECHAT_JSESSIONID
 
 def encrypt(t: str) -> str:
     # Keys and initialization vectors must be bytes
@@ -61,10 +64,14 @@ def UnBindWeChat(userno=WECHAT_DEFAULT_USER_NO,
     
     return response
 
-def BindWeChat(open_id=WECHAT_OPEN_ID,
+def BindWeChat(open_id=None,
                userno=WECHAT_DEFAULT_USER_NO,
                pwd=WECHAT_BIND_PASSWORD,
                jsessionid=WECHAT_JSESSIONID):
+
+    if not open_id:
+        alphabet = string.digits + string.ascii_lowercase + string.ascii_uppercase
+        open_id = "".join(random.choice(alphabet) for _ in range(30))
 
     url = f"{API_BASE_URL}/api/wechat/toBind"
     

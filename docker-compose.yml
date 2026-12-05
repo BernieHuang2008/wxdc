@@ -13,6 +13,10 @@ services:
       SMOKE_ONLY: "false"
       CRON_SCHEDULE_CURRENT: "0 13 * * 5"
       CRON_SCHEDULE_NEXT: "0 12 * * 0"
+      # 抢菜任务触发时间（cron 格式），例如每周六 08:00
+      CRON_SCHEDULE_QFAN: "0 8 * * 6"
+      QFAN_TIMEOUT: "600"
       CRON_LOG_FILE: /data/logs/wxdc.log
+      CRON_QFAN_LOG_FILE: /data/logs/qfan.log
     volumes:
       - /data/wxdc:/data

@@ -3,15 +3,28 @@ import logging
 import argparse
 import json
 import os
+import random
+import string
+from pathlib import Path
 from wxdc_bind import BindWeChat, UnBindWeChat
 import time
 from datetime import date, datetime, timedelta
-from config_utils import LLM_API_KEY, LLM_ENDPOINT, LLM_MODEL, PENDING_ORDERS_DIR, USERS_DIR, WEB_BASE_URL
+from config_utils import (
+    LLM_API_KEY,
+    LLM_ENDPOINT,
+    LLM_MODEL,
+    MENUS_DIR,
+    PENDING_ORDERS_DIR,
+    QFAN_HISTORY_FILE,
+    USERS_DIR,
+    WEB_BASE_URL,
+)
 from email_utils import send_email
 import wxutils
 import genorder_img, genorder_html
 import menu_store
 import order_service
+import wxapi
 
 def ask_llm(prompt: str) -> str:
     # Use Pollinations AI API for LLM interaction
@@ -38,18 +51,33 @@ def ask_llm(prompt: str) -> str:
         logging.error(f"Failed to call LLM: {e}")
         return ""
 
+def generate_openid(length=30):
+    """Return a random openid made of [0-9a-zA-Z]."""
+    alphabet = string.digits + string.ascii_lowercase + string.ascii_uppercase
+    return "".join(random.choice(alphabet) for _ in range(length))
+
+
 class AuthInfo:
-    _openid = None
     center_id = "9053"  # szsy gzb
     user_no = None
     token = None
     jsessionid = None
 
-    def __init__(self):
-        pass
+    def __init__(self, openid=None):
+        # Every auth session gets its own random openid to avoid collisions
+        # between concurrent runs / accounts.
+        self._openid = openid or generate_openid()
+        self.center_id = "9053"
+        self.user_no = None
+        self.token = None
+        self.jsessionid = None
+
+    @property
+    def openid(self):
+        return self._openid
 
     def auth_by_openid(self, openid=None):
-        self._openid = openid or self._openid
+        self._openid = openid or self._openid or generate_openid()
 
         url = "http://wxdc.szsy.cn/api/wechat/oauth"
         params = {
@@ -315,15 +343,19 @@ def run_one(user_file, week="current"):
     user_no = user_data.get("UserNO")
     logging.info(f"Processing orders for user: {user_no} (week={week})")
 
+    authinfo = AuthInfo()
+    authinfo.user_no = user_no
     try:
-        BindWeChat(userno=user_data.get("UserNO"), pwd=user_data.get("pwd"))
+        BindWeChat(
+            open_id=authinfo.openid,
+            userno=user_data.get("UserNO"),
+            pwd=user_data.get("pwd"),
+        )
     except Exception as e:
         logging.exception("Failed to bind WeChat.")
         return
 
-    authinfo = AuthInfo()
-    authinfo.user_no = user_no
-    authinfo.auth_by_openid(user_data.get("open_id"))
+    authinfo.auth_by_openid()
     authinfo.jsessionid = user_data.get("jsessionid")
 
     next_monday = date.today() + timedelta(days=(7 - date.today().weekday()))
@@ -523,6 +555,328 @@ def schedule_run(week="current"):
         run_one(user_file, week=week)
 
 
+QFAN_POLL_INTERVAL = 30
+QFAN_HISTORY_WEEKS = 5
+QFAN_WISH_MAX_LEN = 6
+QFAN_SLOT_COUNT = 2
+QFAN_WISHES_PER_SLOT = 3
+
+
+def qfan_target_date(today=None):
+    """Return the target menu date: 下下周三.
+
+    When triggered on a Saturday this is today + 11 days.
+    """
+    today = today or date.today()
+    monday = today - timedelta(days=today.weekday())
+    return monday + timedelta(days=16)
+
+
+def _normalize_qfan_slots(raw_slots):
+    slots = []
+    if isinstance(raw_slots, list):
+        for raw_slot in raw_slots[:QFAN_SLOT_COUNT]:
+            wishes = []
+            if isinstance(raw_slot, list):
+                for raw_wish in raw_slot[:QFAN_WISHES_PER_SLOT]:
+                    wish = str(raw_wish or "").strip()
+                    if len(wish) > QFAN_WISH_MAX_LEN:
+                        logging.warning(
+                            "抢菜：忽略超过 %d 个字的志愿 %s",
+                            QFAN_WISH_MAX_LEN,
+                            wish,
+                        )
+                        wish = ""
+                    wishes.append(wish)
+            while len(wishes) < QFAN_WISHES_PER_SLOT:
+                wishes.append("")
+            slots.append(wishes)
+    while len(slots) < QFAN_SLOT_COUNT:
+        slots.append([""] * QFAN_WISHES_PER_SLOT)
+    return slots
+
+
+def _menu_names(menu):
+    names = set()
+    for meal_key, _meal_code in wxapi.MEAL_TYPES:
+        for item in menu.get(meal_key) or []:
+            if isinstance(item, dict) and item.get("name"):
+                names.add(str(item["name"]))
+    return names
+
+
+def _qfan_history_from_menu_store(limit=QFAN_HISTORY_WEEKS):
+    weeks = {}
+    try:
+        menu_files = sorted(Path(MENUS_DIR).glob("*.json"), reverse=True)[:limit]
+    except OSError:
+        return weeks
+    for path in menu_files:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            continue
+        days = payload.get("days") or {}
+        names = set()
+        for day_menu in days.values():
+            if isinstance(day_menu, dict):
+                names.update(_menu_names(day_menu))
+        if names:
+            weeks[path.stem] = sorted(names)
+    return weeks
+
+
+def _load_qfan_history():
+    history = {"updated_at": None, "weeks": {}}
+    if os.path.exists(QFAN_HISTORY_FILE):
+        try:
+            with open(QFAN_HISTORY_FILE, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+            if isinstance(payload, dict):
+                weeks = payload.get("weeks")
+                if isinstance(weeks, dict):
+                    history["weeks"] = {
+                        str(key): [str(name) for name in value]
+                        for key, value in weeks.items()
+                        if isinstance(value, list)
+                    }
+                history["updated_at"] = payload.get("updated_at")
+        except (OSError, json.JSONDecodeError) as exc:
+            logging.warning("抢菜：读取历史菜单失败: %s", exc)
+
+    # Default history: union of the last 5 weekly menus already on disk.
+    if not history["weeks"]:
+        history["weeks"] = _qfan_history_from_menu_store()
+    return history
+
+
+def _save_qfan_history(history):
+    try:
+        QFAN_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = QFAN_HISTORY_FILE.with_suffix(QFAN_HISTORY_FILE.suffix + ".tmp")
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(history, f, ensure_ascii=False, indent=4)
+        os.replace(tmp_path, QFAN_HISTORY_FILE)
+    except OSError as exc:
+        logging.warning("抢菜：保存历史菜单失败: %s", exc)
+
+
+def _update_qfan_history(menu, target_date):
+    history = _load_qfan_history()
+    week_start = target_date - timedelta(days=target_date.weekday())
+    week_key = week_start.isoformat()
+    weeks = history.setdefault("weeks", {})
+    names = set(weeks.get(week_key) or [])
+    names.update(_menu_names(menu))
+    weeks[week_key] = sorted(names)
+
+    latest_keys = sorted(weeks.keys(), reverse=True)[:QFAN_HISTORY_WEEKS]
+    history["weeks"] = {key: weeks[key] for key in latest_keys}
+    history["updated_at"] = datetime.now().isoformat(timespec="seconds")
+    _save_qfan_history(history)
+
+
+def get_qfan_history_names():
+    """Return the union of all dish names kept in the history file."""
+    names = set()
+    for week_names in _load_qfan_history().get("weeks", {}).values():
+        names.update(week_names)
+    return sorted(names)
+
+
+def _qfan_prepare(user_data):
+    authinfo = AuthInfo()
+    authinfo.user_no = user_data.get("UserNO")
+    try:
+        BindWeChat(
+            open_id=authinfo.openid,
+            userno=user_data.get("UserNO"),
+            pwd=user_data.get("pwd"),
+        )
+    except Exception:
+        logging.exception("抢菜：微信绑定失败 (%s)", user_data.get("UserNO"))
+        return None
+
+    authinfo.auth_by_openid()
+    authinfo.jsessionid = user_data.get("jsessionid")
+    if user_data.get("center_id"):
+        authinfo.center_id = str(user_data.get("center_id"))
+
+    if not authinfo.token:
+        logging.error("抢菜：认证失败 (%s)", user_data.get("UserNO"))
+        _qfan_unbind(authinfo)
+        return None
+    return authinfo
+
+
+def _qfan_unbind(authinfo):
+    try:
+        UnBindWeChat(
+            userno=authinfo.user_no,
+            jsessionid=authinfo.jsessionid,
+            x_access_token=authinfo.token,
+            center_id=authinfo.center_id,
+        )
+    except Exception:
+        logging.exception("抢菜：微信解绑失败 (%s)", authinfo.user_no)
+
+
+def _qfan_wait_for_menu(authinfo, target_date, timeout):
+    interval = QFAN_POLL_INTERVAL
+    date_str = target_date.isoformat()
+    started = time.monotonic()
+
+    while True:
+        elapsed = time.monotonic() - started
+        if timeout and elapsed >= timeout:
+            logging.error("抢菜轮询超时（%s 秒），未能获取 %s 的菜单", timeout, date_str)
+            return None
+
+        try:
+            menu = wxapi.get_order_food_list(authinfo, date_str)
+        except Exception as exc:
+            logging.warning("抢菜：获取 %s 菜单失败: %s", date_str, exc)
+            menu = None
+
+        if menu and any(menu.get(meal_key) for meal_key, _ in wxapi.MEAL_TYPES):
+            logging.info("抢菜：已获取到 %s 的菜单", date_str)
+            return menu
+
+        logging.info("抢菜：%s 的菜单尚未发布，%s 秒后重试", date_str, interval)
+        if timeout:
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                logging.error("抢菜轮询超时（%s 秒），未能获取 %s 的菜单", timeout, date_str)
+                return None
+            time.sleep(min(interval, remaining))
+        else:
+            time.sleep(interval)
+
+
+def _qfan_build_orders(menu, slots):
+    orders = []
+    for meal_key, meal_code in wxapi.MEAL_TYPES:
+        foods = [
+            food
+            for food in (menu.get(meal_key) or [])
+            if isinstance(food, dict)
+            and food.get("id")
+            and food.get("name")
+            and not food.get("ydflag")
+        ]
+        for wishes in slots:
+            chosen = None
+            for wish in wishes:
+                if not wish or len(wish) > QFAN_WISH_MAX_LEN:
+                    continue
+                for food in foods:
+                    if wish in str(food.get("name")):
+                        chosen = food
+                        break
+                if chosen is not None:
+                    break
+            if chosen is not None:
+                orders.append(
+                    {
+                        "meal": meal_key,
+                        "meal_code": meal_code,
+                        "id": chosen.get("id"),
+                        "name": chosen.get("name"),
+                        "price": chosen.get("price"),
+                    }
+                )
+    return orders
+
+
+def _qfan_submit(authinfo, target_date, orders):
+    if not orders:
+        logging.info("抢菜：用户 %s 没有匹配到菜品", authinfo.user_no)
+        return False
+
+    data = ",".join(
+        f"{target_date.isoformat()}~{order['meal_code']}~{order['id']}~1~'"
+        for order in orders
+    )
+    try:
+        response = wxapi.set_order(authinfo, data)
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        ok = response.status_code == 200 and wxapi.response_is_success(payload)
+        if ok:
+            logging.info(
+                "抢菜：用户 %s 下单成功 (%s)",
+                authinfo.user_no,
+                ", ".join(str(order["name"]) for order in orders),
+            )
+        else:
+            logging.error(
+                "抢菜：用户 %s 下单失败 HTTP %s: %s",
+                authinfo.user_no,
+                response.status_code,
+                response.text[:300],
+            )
+        return ok
+    except Exception:
+        logging.exception("抢菜：用户 %s 下单异常", authinfo.user_no)
+        return False
+
+
+def run_qfan(timeout=0):
+    """Grab next-next Wednesday's meals using per-user slot preferences."""
+    target_date = qfan_target_date()
+    logging.info("抢菜：目标日期 %s", target_date.isoformat())
+
+    candidates = []
+    for user_file in sorted(USERS_DIR.glob("*.json")):
+        try:
+            with open(user_file, "r", encoding="utf-8") as f:
+                user_data = json.load(f)
+        except (OSError, json.JSONDecodeError) as exc:
+            logging.warning("抢菜：读取用户配置失败 %s: %s", user_file, exc)
+            continue
+        if user_data.get("qfan") is True:
+            candidates.append(user_data)
+
+    logging.info("抢菜：共 %d 个用户启用了抢菜", len(candidates))
+    if not candidates:
+        return
+
+    prepared = []
+    for user_data in candidates:
+        authinfo = _qfan_prepare(user_data)
+        if authinfo is not None:
+            prepared.append((user_data, authinfo))
+
+    if not prepared:
+        logging.error("抢菜：没有可用的用户认证信息，退出")
+        return
+
+    menu = None
+    try:
+        menu = _qfan_wait_for_menu(prepared[0][1], target_date, timeout)
+        if menu is None:
+            logging.error("抢菜：未能获取目标菜单，退出")
+            return
+
+        for user_data, authinfo in prepared:
+            try:
+                slots = _normalize_qfan_slots(user_data.get("qfan_slots"))
+                orders = _qfan_build_orders(menu, slots)
+                _qfan_submit(authinfo, target_date, orders)
+            except Exception:
+                logging.exception(
+                    "抢菜：处理用户 %s 失败，继续下一位", user_data.get("UserNO")
+                )
+
+        _update_qfan_history(menu, target_date)
+    finally:
+        for _user_data, authinfo in prepared:
+            _qfan_unbind(authinfo)
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
 
@@ -538,6 +892,10 @@ if __name__ == "__main__":
     parser.add_argument('--week', choices=['current', 'next'], default='current',
                         help='current: Friday run for the coming Monday (keys 1-7); '
                              'next: Sunday advance run for the week after (keys 8-14)')
+    parser.add_argument('--qfan', action='store_true',
+                        help='Grab next-next Wednesday meals using slot preferences')
+    parser.add_argument('--timeout', type=int, default=0,
+                        help='qfan polling timeout in seconds (0 = unlimited)')
 
     args = parser.parse_args()
 
@@ -546,5 +904,7 @@ if __name__ == "__main__":
         run_one(USERS_DIR / f"{args.user}.json", week=args.week)
     elif args.runschedule:
         schedule_run(week=args.week)
+    elif args.qfan:
+        run_qfan(timeout=args.timeout)
     else:
         parser.print_help()

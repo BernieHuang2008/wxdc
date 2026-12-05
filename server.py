@@ -716,6 +716,99 @@ def config_req():
 
     return render_template('config_req.html', content=content)
 
+QFAN_SLOT_COUNT = 2
+QFAN_WISHES_PER_SLOT = 3
+QFAN_WISH_MAX_LEN = 6
+
+
+def _normalize_qfan_slots_for_ui(raw_slots):
+    slots = []
+    if isinstance(raw_slots, list):
+        for raw_slot in raw_slots[:QFAN_SLOT_COUNT]:
+            wishes = []
+            if isinstance(raw_slot, list):
+                for raw_wish in raw_slot[:QFAN_WISHES_PER_SLOT]:
+                    wishes.append(str(raw_wish or "").strip()[:QFAN_WISH_MAX_LEN])
+            while len(wishes) < QFAN_WISHES_PER_SLOT:
+                wishes.append("")
+            slots.append(wishes)
+    while len(slots) < QFAN_SLOT_COUNT:
+        slots.append([""] * QFAN_WISHES_PER_SLOT)
+    return slots
+
+
+@app.route('/qfan')
+def qfan_page():
+    user_no = check_perm()
+    if not user_no:
+        return "Unauthorized: 请先通过微信激活链接登录。", 403
+
+    user_data, _ = load_user_data(user_no)
+    if user_data is None:
+        return "User not found.", 404
+
+    return render_template(
+        'qfan.html',
+        qfan_enabled=bool(user_data.get('qfan')),
+        qfan_slots=_normalize_qfan_slots_for_ui(user_data.get('qfan_slots')),
+    )
+
+
+@app.route('/api/qfan/history', methods=['GET'])
+def api_qfan_history():
+    if not check_perm():
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+
+    import wxdc
+
+    return jsonify({'success': True, 'names': wxdc.get_qfan_history_names()})
+
+
+@app.route('/api/qfan/config', methods=['POST'])
+def api_qfan_config():
+    user_no = check_perm()
+    if not user_no:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+
+    payload = request.get_json(silent=True) or {}
+    enabled = bool(payload.get('qfan', False))
+    raw_slots = payload.get('qfan_slots')
+
+    slots = []
+    if raw_slots is not None:
+        if not isinstance(raw_slots, list):
+            return jsonify({'success': False, 'message': '志愿格式错误'}), 400
+        for raw_slot in raw_slots[:QFAN_SLOT_COUNT]:
+            wishes = []
+            if isinstance(raw_slot, list):
+                for raw_wish in raw_slot[:QFAN_WISHES_PER_SLOT]:
+                    wish = str(raw_wish or '').strip()
+                    if len(wish) > QFAN_WISH_MAX_LEN:
+                        return jsonify({
+                            'success': False,
+                            'message': f'每个志愿不能超过 {QFAN_WISH_MAX_LEN} 个字',
+                        }), 400
+                    wishes.append(wish)
+            while len(wishes) < QFAN_WISHES_PER_SLOT:
+                wishes.append('')
+            slots.append(wishes)
+    slots = _normalize_qfan_slots_for_ui(slots)
+
+    user_data, user_file = load_user_data(user_no)
+    if user_data is None:
+        return jsonify({'success': False, 'message': 'User not found'}), 404
+
+    user_data['qfan'] = enabled
+    user_data['qfan_slots'] = slots
+    save_user_data(user_file, user_data)
+    return jsonify({
+        'success': True,
+        'message': '抢菜配置已保存。',
+        'qfan': enabled,
+        'qfan_slots': slots,
+    })
+
+
 @app.route('/orders/editor')
 def orders_editor():
     return render_template('order_editor.html')
