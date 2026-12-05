@@ -16,6 +16,7 @@ from config_utils import (
     MENUS_DIR,
     PENDING_ORDERS_DIR,
     QFAN_HISTORY_FILE,
+    QFAN_TIME_FILE,
     USERS_DIR,
     WEB_BASE_URL,
 )
@@ -651,7 +652,7 @@ def schedule_run(week="current"):
         run_one(user_file, week=week)
 
 
-QFAN_POLL_INTERVAL = 30
+QFAN_POLL_INTERVAL = 10
 QFAN_HISTORY_WEEKS = 5
 QFAN_WISH_MAX_LEN = 6
 QFAN_SLOT_COUNT = 2
@@ -892,11 +893,6 @@ def _qfan_wait_for_menu(authinfo, target_date, timeout):
             logging.info("抢菜：已获取到 %s 的菜单", date_str)
             return menu
 
-        logging.info(
-            "抢菜：%s 的菜单尚未发布（或仍为套餐占位），%s 秒后重试",
-            date_str,
-            interval,
-        )
         if timeout:
             remaining = timeout - (time.monotonic() - started)
             if remaining <= 0:
@@ -970,6 +966,17 @@ def _qfan_submit(authinfo, target_date, orders):
         return False
 
 
+def _record_qfan_time(target_date):
+    """Append the grab timestamp (target date, local time to the second)."""
+    try:
+        QFAN_TIME_FILE.parent.mkdir(parents=True, exist_ok=True)
+        line = f"{target_date.isoformat()},{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+        with open(QFAN_TIME_FILE, "a", encoding="utf-8") as f:
+            f.write(line)
+    except OSError as exc:
+        logging.warning("抢菜：写入抢菜时间失败: %s", exc)
+
+
 def run_qfan(timeout=0):
     """Grab next-next Wednesday's meals using per-user slot preferences."""
     target_date = qfan_target_date()
@@ -1010,11 +1017,14 @@ def run_qfan(timeout=0):
             logging.error("抢菜：未能获取目标菜单，退出")
             return
 
+        grabbed = False
         for user_data, authinfo in prepared:
             try:
                 slots = _normalize_qfan_slots(user_data.get("qfan_slots"))
                 orders = _qfan_build_orders(menu, slots)
-                _qfan_submit(authinfo, target_date, orders)
+                if _qfan_submit(authinfo, target_date, orders) and not grabbed:
+                    _record_qfan_time(target_date)
+                    grabbed = True
             except Exception:
                 logging.exception(
                     "抢菜：处理用户 %s 失败，继续下一位", user_data.get("UserNO")

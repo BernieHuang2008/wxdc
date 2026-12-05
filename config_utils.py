@@ -55,6 +55,7 @@ DEFAULT_CONFIG = {
         "pending_orders_dir": "pending_orders",
         "menus_dir": "menus",
         "qfan_history_file": "qfan_history.json",
+        "qfan_time_file": "qfan_time.csv",
         "token_file": "token.txt",
         "req_file": "req.txt",
         "spec_conf_date_file": "spec_conf_date.txt",
@@ -139,6 +140,7 @@ USERS_DIR = resolve_data_path(get_config("paths", "users_dir", default=DEFAULT_C
 PENDING_ORDERS_DIR = resolve_data_path(get_config("paths", "pending_orders_dir", default=DEFAULT_CONFIG["paths"]["pending_orders_dir"]), DEFAULT_CONFIG["paths"]["pending_orders_dir"])
 MENUS_DIR = resolve_data_path(get_config("paths", "menus_dir", default=DEFAULT_CONFIG["paths"]["menus_dir"]), DEFAULT_CONFIG["paths"]["menus_dir"])
 QFAN_HISTORY_FILE = resolve_data_path(get_config("paths", "qfan_history_file", default=DEFAULT_CONFIG["paths"]["qfan_history_file"]), DEFAULT_CONFIG["paths"]["qfan_history_file"])
+QFAN_TIME_FILE = resolve_data_path(get_config("paths", "qfan_time_file", default=DEFAULT_CONFIG["paths"]["qfan_time_file"]), DEFAULT_CONFIG["paths"]["qfan_time_file"])
 TOKEN_FILE = resolve_data_path(get_config("paths", "token_file", default=DEFAULT_CONFIG["paths"]["token_file"]), DEFAULT_CONFIG["paths"]["token_file"])
 REQ_FILE = resolve_data_path(get_config("paths", "req_file", default=DEFAULT_CONFIG["paths"]["req_file"]), DEFAULT_CONFIG["paths"]["req_file"])
 SPEC_CONF_DATE_FILE = resolve_data_path(get_config("paths", "spec_conf_date_file", default=DEFAULT_CONFIG["paths"]["spec_conf_date_file"]), DEFAULT_CONFIG["paths"]["spec_conf_date_file"])
