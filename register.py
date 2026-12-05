@@ -6,7 +6,7 @@ from config_utils import (
     WECHAT_CENTER_ID,
     WECHAT_JSESSIONID,
 )
-from wxdc import AuthInfo
+from wxdc import AuthInfo, default_priority_for_userno
 from wxdc_bind import BindWeChat, UnBindWeChat
 
 
@@ -66,6 +66,7 @@ def login_or_register(userno, pwd):
         user_config["pwd"] = pwd
         user_config.setdefault("center_id", WECHAT_CENTER_ID)
         user_config.setdefault("jsessionid", WECHAT_JSESSIONID)
+        user_config.setdefault("priority", default_priority_for_userno(userno))
     else:
         user_config = {
             "UserNO": userno,
@@ -77,6 +78,7 @@ def login_or_register(userno, pwd):
             "email": "",
             "qfan": False,
             "qfan_slots": [["", "", ""], ["", "", ""]],
+            "priority": default_priority_for_userno(userno),
         }
 
     with open(file_path, "w", encoding="utf-8") as f:

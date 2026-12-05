@@ -572,6 +572,31 @@ QFAN_SLOT_COUNT = 2
 QFAN_WISHES_PER_SLOT = 3
 
 
+def default_priority_for_userno(user_no):
+    """Default qfan priority derived from the 2nd and 3rd digits of the id.
+
+    e.g. 2241112 -> -24. Higher priority runs first, so older grades
+    (smaller digits) grab their meals before younger ones.
+    """
+    digits = str(user_no or "").strip()
+    if len(digits) >= 3 and digits[1:3].isdigit():
+        return -int(digits[1:3])
+    return 0
+
+
+def get_user_priority(user_data):
+    """Return a user's qfan priority, falling back to the default."""
+    raw = user_data.get("priority")
+    if isinstance(raw, bool):
+        raw = None
+    if raw is not None:
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            pass
+    return float(default_priority_for_userno(user_data.get("UserNO")))
+
+
 def qfan_target_date(today=None):
     """Return the target menu date: 下下周三.
 
@@ -849,6 +874,9 @@ def run_qfan(timeout=0):
             continue
         if user_data.get("qfan") is True:
             candidates.append(user_data)
+
+    # Higher priority first; equal priorities keep the stable file order.
+    candidates.sort(key=get_user_priority, reverse=True)
 
     logging.info("抢菜：共 %d 个用户启用了抢菜", len(candidates))
     if not candidates:
