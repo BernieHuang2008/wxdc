@@ -1,5 +1,5 @@
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from html import escape
 
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_from_directory
@@ -260,10 +260,12 @@ def index():
     user_no = check_perm()
     if not user_no:
         return render_template('login.html')
+    user_data, _ = load_user_data(user_no)
     return render_template(
         'index.html',
         user_no=user_no,
-        ai_enabled=ai_features_enabled(user_no),
+        user_name=(user_data or {}).get('name') or '',
+        ai_enabled=bool(user_data and user_data.get('allow_use_ai')),
     )
 
 
@@ -908,7 +910,7 @@ def api_orders_overview():
     except Exception as exc:
         return jsonify({'success': False, 'message': str(exc)}), 500
 
-    detail_prices = {}
+    detail_records = defaultdict(list)
     for record in records:
         if not wxapi.is_active_detail(record):
             continue
@@ -917,10 +919,15 @@ def api_orders_overview():
         name = record.get('DISHESNAME')
         if not meal_key or not date_str or not name:
             continue
+        detail_records[(date_str, meal_key, name)].append(record)
+
+    def _record_price(record):
+        if not record:
+            return 0
         try:
-            detail_prices[(date_str, meal_key, name)] = float(record.get('ORDERAMOUNT') or 0)
+            return float(record.get('ORDERAMOUNT') or 0)
         except (TypeError, ValueError):
-            detail_prices[(date_str, meal_key, name)] = 0
+            return 0
 
     week_by_date = {
         item.get('orderdate'): item
@@ -929,6 +936,7 @@ def api_orders_overview():
     }
 
     days = {}
+    day_by_date = {}
     current = start_date
     index = 1
     meal_fields = (
@@ -943,23 +951,46 @@ def api_orders_overview():
         for meal_key, field in meal_fields:
             items = []
             for cell in wxapi.parse_week_book_cell(week_item.get(field, '')):
-                price = detail_prices.get((date_str, meal_key, cell['name']), 0)
-                for _ in range(max(1, int(cell.get('qty') or 1))):
+                name = cell['name']
+                qty = max(1, int(cell.get('qty') or 1))
+                queue = detail_records.get((date_str, meal_key, name)) or []
+                for _ in range(qty):
+                    record = queue.pop(0) if queue else None
                     items.append({
                         'id': None,
-                        'name': cell['name'],
-                        'price': price,
+                        'detail_id': record.get('ID') if record else None,
+                        'name': name,
+                        'price': _record_price(record),
                         'order_status': cell.get('status', '0'),
                     })
             auto_order[meal_key] = items
 
-        days[str(index)] = {
+        day_info = {
             'date': date_str,
             'week': week_item.get('week', ''),
             'auto_order': auto_order,
         }
+        days[str(index)] = day_info
+        day_by_date[date_str] = day_info
         index += 1
         current += timedelta(days=1)
+
+    # Surface any active detail rows the week book did not include so the
+    # editor can still see and cancel them.
+    for (date_str, meal_key, name), queue in list(detail_records.items()):
+        day_info = day_by_date.get(date_str)
+        if not day_info or not queue:
+            continue
+        auto_order = day_info['auto_order']
+        auto_order.setdefault(meal_key, [])
+        for record in queue:
+            auto_order[meal_key].append({
+                'id': None,
+                'detail_id': record.get('ID'),
+                'name': name,
+                'price': _record_price(record),
+                'order_status': record.get('ORDERSTATUS', '0'),
+            })
 
     return jsonify({
         'success': True,
@@ -1006,30 +1037,48 @@ def api_orders_apply():
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
 
     payload = request.get_json(silent=True) or {}
-    days = payload.get('days')
-    if isinstance(days, dict):
-        days = list(days.values())
-    if not isinstance(days, list):
-        return jsonify({'success': False, 'message': 'days 必须是数组'}), 400
+    if 'days' in payload and 'cancel' not in payload and 'order' not in payload:
+        return jsonify({'success': False, 'message': '页面版本过旧，请刷新后重试。'}), 409
+    cancel_items = payload.get('cancel') or []
+    order_items = payload.get('order') or []
+    if not isinstance(cancel_items, list) or not isinstance(order_items, list):
+        return jsonify({'success': False, 'message': 'cancel/order 必须是数组'}), 400
 
-    normalized_days = []
-    for day in days:
-        if not isinstance(day, dict) or _parse_iso_date(day.get('date')) is None:
+    cancelled = []
+    for item in cancel_items:
+        if not isinstance(item, dict) or not item.get('detail_id'):
             continue
-        entry = {'date': day['date']}
-        for meal_key, _meal_code in wxapi.MEAL_TYPES:
-            items = day.get(meal_key) or []
-            entry[meal_key] = [item for item in items if isinstance(item, dict)]
-        normalized_days.append(entry)
+        if _parse_iso_date(item.get('date')) is None:
+            continue
+        cancelled.append(item)
 
-    if not normalized_days:
-        return jsonify({'success': False, 'message': '没有有效的日期数据'}), 400
+    orders = []
+    valid_meals = {meal_key for meal_key, _code in wxapi.MEAL_TYPES}
+    for item in order_items:
+        if not isinstance(item, dict):
+            continue
+        if _parse_iso_date(item.get('date')) is None:
+            continue
+        if item.get('meal') not in valid_meals:
+            continue
+        if not item.get('id') or not item.get('name'):
+            continue
+        orders.append(item)
+
+    if not cancelled and not orders:
+        return jsonify({
+            'success': True,
+            'message': '没有需要提交的修改。',
+            'cancelled': [],
+            'ordered': [],
+            'failed_items': [],
+        })
 
     user_data, _ = load_user_data(user_no)
     if user_data is None:
         return jsonify({'success': False, 'message': 'User not found'}), 404
 
-    result = order_service.apply_order_changes(user_data, normalized_days)
+    result = order_service.apply_order_changes(user_data, cancelled, orders)
     return jsonify(result), (200 if result.get('success') else 500)
 
 

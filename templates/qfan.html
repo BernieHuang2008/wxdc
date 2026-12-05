@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>抢菜配置</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="/static/ui.css" rel="stylesheet">
     <style>
         body {
             background: #f5f8fc;
@@ -12,7 +13,7 @@
 
         .panel {
             border: 1px solid #dbe5f2;
-            border-radius: 12px;
+            border-radius: 10px;
             background: #fff;
         }
 
@@ -26,55 +27,21 @@
             background: #f7faff;
             border-bottom: 1px solid #e3ebf5;
             font-weight: 600;
+            padding: 0.5rem 0.9rem;
+        }
+
+        .slot-card .card-body {
+            padding: 0.8rem 0.9rem;
         }
 
         .wish-row {
-            margin-bottom: 14px;
+            margin-bottom: 10px;
         }
 
         .wish-label {
-            font-size: 0.95rem;
+            font-size: 0.9rem;
             font-weight: 600;
-            margin-bottom: 6px;
-        }
-
-        .info-tip {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 18px;
-            height: 18px;
-            margin-left: 6px;
-            border-radius: 50%;
-            background: #e7f0ff;
-            color: #0d6efd;
-            font-size: 12px;
-            font-weight: 700;
-            cursor: help;
-            position: relative;
-            vertical-align: middle;
-        }
-
-        .info-tip .info-tip-text {
-            display: none;
-            position: absolute;
-            z-index: 20;
-            left: 50%;
-            bottom: 130%;
-            transform: translateX(-50%);
-            width: 260px;
-            padding: 10px 12px;
-            border-radius: 8px;
-            background: #1f2d3d;
-            color: #fff;
-            font-size: 0.82rem;
-            font-weight: 400;
-            line-height: 1.5;
-            box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
-        }
-
-        .info-tip:hover .info-tip-text {
-            display: block;
+            margin-bottom: 4px;
         }
 
         .match-list {
@@ -100,28 +67,30 @@
         }
     </style>
 </head>
-<body>
-<div class="container py-4" style="max-width: 980px;">
-    <nav aria-label="breadcrumb">
-        <ol class="breadcrumb">
-            <li class="breadcrumb-item"><a href="/">Home</a></li>
-            <li class="breadcrumb-item active" aria-current="page">抢菜</li>
+<body class="wx-page">
+<div class="container py-3" style="max-width: 980px;">
+    <nav aria-label="breadcrumb" class="wx-breadcrumb mb-2">
+        <ol class="breadcrumb mb-0">
+            <li class="breadcrumb-item"><a href="/">首页</a></li>
+            <li class="breadcrumb-item active" aria-current="page">抢菜配置</li>
         </ol>
     </nav>
 
-    <h1 class="mb-2">抢菜</h1>
-    <p class="text-muted mb-4">
-        每个餐次使用两个槽位；每个槽位按志愿 1 → 2 → 3 的顺序寻找第一个匹配菜品。
-        菜品名称包含志愿文字即视为匹配。志愿最多 6 个字。
+    <h1 class="h4 mb-1">
+        抢菜配置
+        <span class="info-tip" tabindex="0">i<span class="info-tip-text">“志愿”就是你想吃的菜名关键词。系统按 志愿1 → 志愿2 → 志愿3 的顺序，选第一个名字里包含该关键词的菜。志愿最多 6 个字。</span></span>
+    </h1>
+    <p class="text-muted small mb-3">
+        志愿 = 你想吃的菜名关键词。系统按顺序找第一个名字里包含它的菜。
     </p>
 
-    <div class="panel p-4 mb-4">
-        <div class="form-check form-switch mb-3">
+    <div class="panel p-3 mb-3">
+        <div class="form-check form-switch mb-1">
             <input class="form-check-input" type="checkbox" id="qfanEnabled" {% if qfan_enabled %}checked{% endif %}>
             <label class="form-check-label fw-semibold" for="qfanEnabled">启用抢菜</label>
         </div>
         <div class="text-muted small">
-            启用后，系统会在抢菜任务触发时扫描本账号，并在目标菜单发布后自动按下面的志愿下单。
+            开启后，菜单一发布就会按下面的志愿自动为你下单。
         </div>
     </div>
 
@@ -130,19 +99,16 @@
         {% set slot_idx = loop.index0 %}
         <div class="col-md-6">
             <div class="card slot-card">
-                <div class="card-header">槽位 {{ loop.index }}</div>
+                <div class="card-header">
+                    槽位 {{ loop.index }}
+                    <span class="info-tip" tabindex="0">i<span class="info-tip-text">每餐有 2 个槽位，可以同时抢 2 份（可以是不同的菜）。</span></span>
+                </div>
                 <div class="card-body">
                     {% for wish in slot %}
                     <div class="wish-row">
                         <div class="wish-label">
                             志愿 {{ loop.index }}
-                            <span class="info-tip">i
-                                <span class="info-tip-text">
-                                    抢菜时每个餐次有 2 个槽位，每个槽位按 志愿1 → 志愿2 → 志愿3 的顺序寻找。
-                                    只要菜单里的菜品名称包含该志愿文字，就选中该菜品并停止寻找。
-                                    志愿最多 6 个字。
-                                </span>
-                            </span>
+                            <span class="info-tip" tabindex="0">i<span class="info-tip-text">数字越小优先级越高。留空表示这一志愿不用。</span></span>
                         </div>
                         <input
                             type="text"
@@ -162,14 +128,11 @@
         {% endfor %}
     </div>
 
-    <div class="d-flex align-items-center gap-3 mt-4">
+    <div class="d-flex align-items-center gap-3 mt-3">
         <button id="saveBtn" class="btn btn-primary px-4">保存配置</button>
         <span id="saveStatus" class="small"></span>
+        <span class="info-tip" tabindex="0">i<span class="info-tip-text">输入志愿时下方出现的匹配提示，来自最近 5 周历史菜单，会随抢菜任务更新。</span></span>
     </div>
-
-    <p class="text-muted small mt-4 mb-0">
-        匹配提示来自最近 5 周历史菜单的名称并集，会随抢菜任务更新。
-    </p>
 </div>
 
 <script>
@@ -261,5 +224,6 @@
             .catch(function () {});
     })();
 </script>
+<script src="/static/ui.js"></script>
 </body>
 </html>

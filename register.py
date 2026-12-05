@@ -8,6 +8,7 @@ from config_utils import (
 )
 from wxdc import AuthInfo, default_priority_for_userno
 from wxdc_bind import BindWeChat, UnBindWeChat
+import wxapi
 
 
 def check_account(userno, pwd):
@@ -29,7 +30,9 @@ def check_account(userno, pwd):
 
         if not authinfo.token:
             print("Failed to get token during place_order")
-            return False
+            return False, ""
+
+        name = wxapi.get_user_name(authinfo)
 
         UnBindWeChat(
             userno=authinfo.user_no,
@@ -38,10 +41,10 @@ def check_account(userno, pwd):
             center_id=authinfo.center_id,
         )
 
-        return True
+        return True, name
     except Exception as e:
         print(f"Account validation failed: {e}")
-        return False
+        return False, ""
 
 
 def login_or_register(userno, pwd):
@@ -50,7 +53,8 @@ def login_or_register(userno, pwd):
     The user is only created (or updated) when the Bind API confirms that the
     student id and password are valid. Otherwise nothing is written.
     """
-    if not check_account(userno, pwd):
+    ok, name = check_account(userno, pwd)
+    if not ok:
         return False
 
     os.makedirs(USERS_DIR, exist_ok=True)
@@ -80,6 +84,9 @@ def login_or_register(userno, pwd):
             "qfan_slots": [["", "", ""], ["", "", ""]],
             "priority": default_priority_for_userno(userno),
         }
+
+    if name:
+        user_config["name"] = name
 
     with open(file_path, "w", encoding="utf-8") as f:
         json.dump(user_config, f, ensure_ascii=False, indent=4)

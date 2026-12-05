@@ -10,6 +10,7 @@ import wxapi
 
 MEAL_TYPES = wxapi.MEAL_TYPES
 MEAL_LABELS = wxapi.MEAL_LABELS
+MEAL_CODES = {meal_key: meal_code for meal_key, meal_code in MEAL_TYPES}
 
 
 def _sorted_day_keys(data):
@@ -155,279 +156,126 @@ def submit_pending_order(user_data, data):
         return False, f"提交订单失败: {exc}", _failed_payloads(intended, "submit_error")
 
 
-def _normalize_desired(meal_items, menu, allow_unknown_id=False):
-    """Map desired items to real menu entries.
+def apply_order_changes(user_data, cancel_items=None, order_items=None):
+    """Execute the explicit cancellations and new orders computed by the client.
 
-    Returns ``(normalized, invalid)`` where normalized contains one dict per
-    serving with a real dish id and canonical name/price.
+    The client diffs desired vs. existing state, so the server never re-reads
+    the menu and never cancels anything that was not explicitly requested.
+    This keeps a sold-out lunch dish from affecting (e.g. cancelling) dinner.
     """
-    menu_by_id = {}
-    menu_by_name = defaultdict(list)
-    for entry in menu or []:
-        if not isinstance(entry, dict) or not entry.get("id"):
+    normalized_cancels = []
+    for item in cancel_items or []:
+        if not isinstance(item, dict) or not item.get("detail_id"):
             continue
-        if entry.get("ydflag"):
-            continue
-        menu_by_id[str(entry["id"])] = entry
-        menu_by_name[entry.get("name")].append(entry)
-
-    normalized = []
-    invalid = []
-    for item in meal_items or []:
-        if not isinstance(item, dict):
-            continue
-        provided_id = str(item.get("id")) if item.get("id") is not None else ""
-        name = item.get("name")
-
-        match = menu_by_id.get(provided_id)
-        if match is None and name:
-            candidates = menu_by_name.get(name) or []
-            if len(candidates) == 1:
-                match = candidates[0]
-            elif provided_id and allow_unknown_id:
-                # Menu unavailable: trust the client-provided id.
-                match = {"id": provided_id, "name": name, "price": item.get("price")}
-            elif candidates:
-                match = candidates[0]
-
-        if match is None:
-            invalid.append(
-                {
-                    "id": provided_id or None,
-                    "name": name,
-                    "reason": "not_in_menu",
-                }
-            )
-            continue
-
-        normalized.append(
+        meal_key = item.get("meal")
+        normalized_cancels.append(
             {
-                "id": str(match.get("id")),
-                "name": match.get("name") or name,
-                "price": match.get("price", item.get("price")),
+                "date": item.get("date"),
+                "meal": meal_key,
+                "meal_label": MEAL_LABELS.get(meal_key, meal_key),
+                "name": item.get("name"),
+                "detail_id": item.get("detail_id"),
             }
         )
-    return normalized, invalid
 
-
-def _group_details_by_date_meal(records):
-    grouped = defaultdict(lambda: defaultdict(list))
-    for record in records:
-        if not wxapi.is_active_detail(record):
+    normalized_orders = []
+    for item in order_items or []:
+        if not isinstance(item, dict):
             continue
-        meal_key = wxapi.detail_meal_key(record)
-        date_str = record.get("ORDERDATE")
-        if not meal_key or not date_str:
+        date_str = item.get("date")
+        meal_key = item.get("meal")
+        dish_id = item.get("id")
+        name = item.get("name")
+        meal_code = MEAL_CODES.get(meal_key)
+        if not date_str or meal_code is None or not dish_id or not name:
             continue
-        grouped[date_str][meal_key].append(record)
-    return grouped
+        normalized_orders.append(
+            {
+                "date": date_str,
+                "meal": meal_key,
+                "meal_code": meal_code,
+                "id": str(dish_id),
+                "name": name,
+            }
+        )
 
-
-def apply_order_changes(user_data, desired_days):
-    """Make the remote order match ``desired_days`` (cancel first, then order).
-
-    ``desired_days`` is an iterable of
-    ``{"date": ..., "breakfastorders": [...], "lunchorders": [...],
-       "supperorders": [...]}``.
-    """
-    desired_days = [d for d in desired_days if d.get("date")]
-    if not desired_days:
+    if not normalized_cancels and not normalized_orders:
         return {
             "success": True,
-            "message": "没有需要修改的日期。",
+            "message": "没有需要提交的修改。",
             "cancelled": [],
             "ordered": [],
             "failed_items": [],
         }
 
-    dates = sorted({day["date"] for day in desired_days})
-    starttime, endtime = wxapi.date_range_for(dates)
-
     cancelled = []
     ordered = []
     failed_items = []
-    plan_failures = []
-    invalid_items = []
+    ordered_ok = []
 
     try:
         with wxapi.wechat_session(user_data) as authinfo:
-            records = wxapi.get_order_details(authinfo, starttime, endtime)
-            existing = _group_details_by_date_meal(records)
-
-            # plan per date
-            plans = []
-            for day in desired_days:
-                date_str = day["date"]
-                menu_fetched = True
+            # 1) cancel exactly the detail rows the client asked to remove
+            for item in normalized_cancels:
+                entry = dict(item)
                 try:
-                    menu = wxapi.get_order_food_list(authinfo, date_str)
+                    payload = wxapi.cancel_order_detail(authinfo, item["detail_id"])
+                    entry["success"] = wxapi.response_is_success(payload)
+                    entry["message"] = (
+                        payload.get("message", "") if isinstance(payload, dict) else ""
+                    )
                 except Exception as exc:
-                    logging.warning("Failed to fetch menu for %s: %s", date_str, exc)
-                    menu = {}
-                    menu_fetched = False
+                    entry["success"] = False
+                    entry["message"] = str(exc)
+                cancelled.append(entry)
 
-                date_plan = {"date": date_str, "cancel": [], "orders": [], "abort": not menu_fetched}
-                if not menu_fetched:
-                    plan_failures.append(
-                        {
-                            "date": date_str,
-                            "meal": None,
-                            "meal_label": "",
-                            "name": date_str,
-                            "reason": "menu_unavailable",
-                        }
-                    )
-                    plans.append(date_plan)
-                    continue
+            # 2) place new dishes, grouped per date so one bad date does not
+            #    block the others
+            orders_by_date = defaultdict(list)
+            for item in normalized_orders:
+                orders_by_date[item["date"]].append(item)
 
-                for meal_key, _meal_code in MEAL_TYPES:
-                    desired, invalid = _normalize_desired(
-                        day.get(meal_key, []),
-                        menu.get(meal_key, []),
-                        allow_unknown_id=False,
-                    )
-                    for bad in invalid:
-                        invalid_items.append(
-                            {
-                                "date": date_str,
-                                "meal": meal_key,
-                                "meal_label": MEAL_LABELS.get(meal_key, meal_key),
-                                "name": bad.get("name"),
-                                "reason": bad.get("reason", "not_in_menu"),
-                            }
-                        )
-
-                    desired_by_name = defaultdict(list)
-                    for item in desired:
-                        desired_by_name[item["name"]].append(item)
-
-                    existing_records = existing.get(date_str, {}).get(meal_key, [])
-                    keep_counts = Counter()
-                    for record in existing_records:
-                        name = record.get("DISHESNAME")
-                        if keep_counts[name] < len(desired_by_name.get(name, [])):
-                            keep_counts[name] += 1
-                        else:
-                            date_plan["cancel"].append(record)
-
-                    for name, items in desired_by_name.items():
-                        missing = max(0, len(items) - keep_counts[name])
-                        for item in items[:missing]:
-                            date_plan["orders"].append(
-                                {
-                                    "id": item["id"],
-                                    "name": item["name"],
-                                    "meal_key": meal_key,
-                                    "meal_code": _meal_code,
-                                }
-                            )
-
-                plans.append(date_plan)
-
-            # 1) cancel extras first
-            for plan in plans:
-                if plan.get("abort"):
-                    continue
-                for record in plan.get("cancel", []):
-                    detail_id = record.get("ID")
-                    name = record.get("DISHESNAME")
-                    meal_key = wxapi.detail_meal_key(record)
-                    entry = {
-                        "date": plan["date"],
-                        "meal": meal_key,
-                        "meal_label": MEAL_LABELS.get(meal_key, meal_key),
-                        "name": name,
-                        "detail_id": detail_id,
-                    }
-                    try:
-                        payload = wxapi.cancel_order_detail(authinfo, detail_id)
-                        entry["success"] = wxapi.response_is_success(payload)
-                        entry["message"] = payload.get("message", "") if isinstance(payload, dict) else ""
-                    except Exception as exc:
-                        entry["success"] = False
-                        entry["message"] = str(exc)
-                    cancelled.append(entry)
-
-            # 2) place new dishes, grouped by date
-            for plan in plans:
-                if plan.get("abort"):
-                    continue
-                formatted = []
-                for item in plan.get("orders", []):
-                    formatted.append(
-                        f"{plan['date']}~{item['meal_code']}~{item['id']}~1~'"
-                    )
-                if not formatted:
-                    continue
+            for date_str, items in orders_by_date.items():
+                formatted = ",".join(
+                    f"{date_str}~{item['meal_code']}~{item['id']}~1~'"
+                    for item in items
+                )
                 try:
-                    response = wxapi.set_order(authinfo, ",".join(formatted))
+                    response = wxapi.set_order(authinfo, formatted)
                     try:
                         payload = response.json()
                     except ValueError:
                         payload = None
                     ok = response.status_code == 200 and wxapi.response_is_success(payload)
-                    for item in plan.get("orders", []):
-                        ordered.append(
-                            {
-                                "date": plan["date"],
-                                "meal": item["meal_key"],
-                                "meal_label": MEAL_LABELS.get(item["meal_key"], item["meal_key"]),
-                                "name": item["name"],
-                                "success": ok,
-                                "message": "" if ok else response.text[:300],
-                            }
-                        )
+                    message = "" if ok else response.text[:300]
                 except Exception as exc:
-                    for item in plan.get("orders", []):
-                        ordered.append(
-                            {
-                                "date": plan["date"],
-                                "meal": item["meal_key"],
-                                "meal_label": MEAL_LABELS.get(item["meal_key"], item["meal_key"]),
-                                "name": item["name"],
-                                "success": False,
-                                "message": str(exc),
-                            }
-                        )
+                    ok = False
+                    message = str(exc)
 
-            # 3) verify the desired final state
-            desired_intended = []
-            for plan in plans:
-                if plan.get("abort"):
-                    continue
-                for item in plan.get("orders", []):
-                    desired_intended.append(
+                if ok:
+                    ordered_ok.extend(items)
+                for item in items:
+                    ordered.append(
                         {
-                            "date": plan["date"],
-                            "meal": item["meal_key"],
+                            "date": item["date"],
+                            "meal": item["meal"],
+                            "meal_label": MEAL_LABELS.get(item["meal"], item["meal"]),
                             "name": item["name"],
+                            "success": ok,
+                            "message": message,
                         }
                     )
 
-            missing = _confirm_with_retry(
-                authinfo, desired_intended, starttime, endtime
-            )
-            failed_items = [
-                _failed_payload(item, "not_confirmed") for item in missing
-            ]
-            failed_items.extend(invalid_items)
-            failed_items.extend(plan_failures)
-
-            cancel_failed = [entry for entry in cancelled if not entry.get("success")]
-            order_failed = [entry for entry in ordered if not entry.get("success")]
-            success = not failed_items and not cancel_failed and not order_failed
-
-            message = (
-                f"已取消 {len(cancelled)} 项，提交 {len(ordered)} 项"
-                f"，失败 {len(failed_items) + len(cancel_failed) + len(order_failed)} 项。"
-            )
-            return {
-                "success": success,
-                "message": message,
-                "cancelled": cancelled,
-                "ordered": ordered,
-                "failed_items": failed_items,
-            }
+            # 3) confirm only the newly placed dishes; never touch the rest
+            if ordered_ok:
+                intended = [
+                    {"date": item["date"], "meal": item["meal"], "name": item["name"]}
+                    for item in ordered_ok
+                ]
+                dates = sorted({item["date"] for item in ordered_ok})
+                starttime, endtime = wxapi.date_range_for(dates)
+                missing = _confirm_with_retry(authinfo, intended, starttime, endtime)
+                failed_items = [_failed_payload(item, "not_confirmed") for item in missing]
     except Exception as exc:
         logging.exception("Failed to apply order changes")
         return {
@@ -435,5 +283,21 @@ def apply_order_changes(user_data, desired_days):
             "message": f"修改订单失败: {exc}",
             "cancelled": cancelled,
             "ordered": ordered,
-            "failed_items": failed_items + plan_failures,
+            "failed_items": failed_items,
         }
+
+    cancel_failed = [entry for entry in cancelled if not entry.get("success")]
+    order_failed = [entry for entry in ordered if not entry.get("success")]
+    success = not failed_items and not cancel_failed and not order_failed
+
+    message = (
+        f"已取消 {len(cancelled)} 项，提交 {len(ordered)} 项"
+        f"，失败 {len(failed_items) + len(cancel_failed) + len(order_failed)} 项。"
+    )
+    return {
+        "success": success,
+        "message": message,
+        "cancelled": cancelled,
+        "ordered": ordered,
+        "failed_items": failed_items,
+    }

@@ -72,6 +72,39 @@ def _parse_json_response(response, action):
         raise WxApiError(f"{action} returned invalid JSON: {response.text[:300]}") from exc
 
 
+def get_user_name(authinfo, timeout=DEFAULT_TIMEOUT):
+    """Return the account's real name from ``getUserInfo``.
+
+    ``empId`` / ``empType`` come from the oauth result, so this must be called
+    after ``AuthInfo.auth_by_openid()``. Any failure returns an empty string so
+    that login is never blocked by this lookup.
+    """
+    emp_id = getattr(authinfo, "emp_id", None)
+    if not emp_id:
+        return ""
+    emp_type = getattr(authinfo, "emp_type", None)
+    if emp_type in (None, ""):
+        emp_type = 1
+
+    url = f"{API_BASE_URL}/api/wechat/getUserInfo"
+    headers = _headers(authinfo, referer="http://wxdc.szsy.cn/order/mine")
+    headers.pop("Content-Length", None)
+    try:
+        response = requests.get(
+            url,
+            params={"empId": emp_id, "empType": emp_type},
+            headers=headers,
+            timeout=timeout,
+        )
+        data = _parse_json_response(response, "getUserInfo")
+    except Exception as exc:
+        logging.warning("Failed to fetch user name: %s", exc)
+        return ""
+
+    result = data.get("result") or {}
+    return str(result.get("name") or "").strip()
+
+
 def get_order_list(authinfo, starttime, endtime, page=1, querytype=0, orderstatus=""):
     """Call getOrderList.
 

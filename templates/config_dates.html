@@ -5,20 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>订餐配置</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="/static/ui.css" rel="stylesheet">
     <style>
         body {
             background: #f5f8fc;
         }
 
         .page-shell {
-            max-width: 1320px;
+            max-width: 1040px;
         }
 
         .panel {
             border: 1px solid #dbe5f2;
-            border-radius: 12px;
+            border-radius: 10px;
             background: #fff;
-            padding: 20px;
+            padding: 14px;
         }
 
         .muted-hint {
@@ -50,10 +51,10 @@
             background: #f0f4fb;
             color: #1f2d3d;
             font-weight: 600;
-            padding: 12px 8px;
+            padding: 7px 6px;
             text-align: center;
             border-bottom: 2px solid #dbe5f2;
-            font-size: 0.95rem;
+            font-size: 0.9rem;
         }
 
         .meal-table td {
@@ -78,12 +79,12 @@
             background: #fafcff;
             font-weight: 600;
             color: #1f2d3d;
-            padding: 12px 8px;
+            padding: 7px 6px;
             text-align: center;
             border-right: 1px solid #e6edf6;
-            font-size: 0.95rem;
+            font-size: 0.9rem;
             white-space: nowrap;
-            min-width: 72px;
+            min-width: 64px;
         }
 
         /* 可点击的单元格 */
@@ -91,11 +92,11 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            min-height: 56px;
+            min-height: 44px;
             cursor: pointer;
             user-select: none;
-            padding: 8px 4px;
-            font-size: 1.4rem;
+            padding: 5px 4px;
+            font-size: 1.25rem;
             font-weight: 400;
             transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
             background: #ffffff;
@@ -160,8 +161,8 @@
             justify-content: flex-end;
             gap: 16px;
             flex-wrap: wrap;
-            margin-top: 18px;
-            padding-top: 14px;
+            margin-top: 12px;
+            padding-top: 10px;
             border-top: 1px solid #e6edf6;
         }
 
@@ -233,14 +234,14 @@
         }
     </style>
 </head>
-<body>
-    <div class="container-fluid page-shell py-4">
+<body class="wx-page">
+    <div class="container-fluid page-shell py-3">
 
         <!-- 面包屑 -->
-        <nav aria-label="breadcrumb" class="mb-3">
+        <nav aria-label="breadcrumb" class="wx-breadcrumb mb-2">
             <ol class="breadcrumb mb-0">
-                <li class="breadcrumb-item"><a href="/">Home</a></li>
-                <li class="breadcrumb-item active" aria-current="page">订餐配置</li>
+                <li class="breadcrumb-item"><a href="/">首页</a></li>
+                <li class="breadcrumb-item active" aria-current="page">订餐日期配置</li>
             </ol>
         </nav>
 
@@ -258,11 +259,14 @@
         <!-- ============================================================ -->
         <!--  常规订餐配置 — 表格版                                         -->
         <!-- ============================================================ -->
-        <section class="panel mb-4">
-            <div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-3">
+        <section class="panel mb-3">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-2">
                 <div>
-                    <h1 class="h4 mb-1">常规订餐配置</h1>
-                    <div class="muted-hint">“下周”表示提前一周进行订餐。点击格子勾选哪一顿饭要自动订。</div>
+                    <h1 class="h5 mb-1">常规订餐配置</h1>
+                    <div class="muted-hint">
+                        本周 = 这次要订的这一周；下周 = 提前一周把下一周设好。点格子勾选要自动订的餐。
+                        <span class="info-tip" tabindex="0">i<span class="info-tip-text">本周和下周分开保存，互不影响。例如下周有几天不在学校，就可以只改下周。</span></span>
+                    </div>
                 </div>
 
                 <div class="btn-group week-switch" role="group" aria-label="week selector">
@@ -278,7 +282,7 @@
                 <table class="meal-table" id="mealTable">
                     <thead>
                         <tr>
-                            <th style="min-width:72px;">日期</th>
+                            <th style="min-width:64px;">日期</th>
                             <th>早餐</th>
                             <th>午餐</th>
                             <th>晚餐</th>
@@ -291,15 +295,15 @@
             </div>
 
             <!-- 自动下单开关 -->
-            <div class="border rounded-3 bg-light p-3 mt-3">
+            <div class="border rounded-3 bg-light p-2 mt-3">
                 <div class="form-check form-switch mb-1">
                     <input class="form-check-input" type="checkbox" role="switch" id="autoSubmitCheckbox" {% if auto_submit %}checked{% endif %}>
-                    <label class="form-check-label fw-semibold" for="autoSubmitCheckbox">自动下单</label>
+                    <label class="form-check-label fw-semibold" for="autoSubmitCheckbox">
+                        自动下单
+                        <span class="info-tip" tabindex="0">i<span class="info-tip-text">开启后，系统生成订单会直接提交到学校订餐系统；关闭后只生成待提交订单，需要你手动提交。提交后仍可手动修改。</span></span>
+                    </label>
                 </div>
-                <div class="muted-hint">
-                    开启后，AI 生成菜单后将自动提交到学校的订餐系统，可后续手动更改订单。
-                </div>
-                <div class="status-text mt-2" id="autoSubmitStatus"></div>
+                <div class="status-text mt-1" id="autoSubmitStatus"></div>
             </div>
 
             <!-- 保存区域 -->
@@ -315,15 +319,18 @@
         <section class="panel">
             <div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-3">
                 <div>
-                    <h2 class="h5 mb-1">特殊订餐日期</h2>
-                    <div class="muted-hint">调休之类的时候可以用</div>
+                    <h2 class="h6 mb-1">
+                        特殊订餐日期
+                        <span class="info-tip" tabindex="0">i<span class="info-tip-text">给个别日期单独指定要订哪几餐，优先级高于上面的常规配置。调休、临时改餐时用。</span></span>
+                    </h2>
+                    <div class="muted-hint">调休、临时改餐时用。</div>
                 </div>
             </div>
 
             <div class="row g-3">
                 <div class="col-lg-4">
                     <div class="special-item">
-                        <h3 class="h6 mb-3">新增特殊日期</h3>
+                        <h3 class="h6 mb-2">新增特殊日期</h3>
                         <form action="/config/dates/add" method="post">
                             <div class="mb-3">
                                 <label for="date" class="form-label">日期</label>
@@ -351,7 +358,7 @@
 
                 <div class="col-lg-8">
                     <div class="special-item">
-                        <h3 class="h6 mb-3">即将到来的特殊日期</h3>
+                        <h3 class="h6 mb-2">即将到来的特殊日期</h3>
                         {% if configs %}
                         <div class="row g-3">
                             {% for config in configs %}
@@ -627,6 +634,7 @@
         apply_initial_week_settings();
         renderTable();
     </script>
+    <script src="/static/ui.js"></script>
 
 </body>
 </html>

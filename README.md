@@ -150,7 +150,7 @@
 提供带自动解绑的 `wechat_session` 上下文。
 
 `order_service.py`
-负责格式化订单、提交后调用订单查询接口确认菜品是否成功、以及“先退后定”的差异同步逻辑。
+负责格式化订单、提交后调用订单查询接口确认菜品是否成功，以及执行客户端 diff 出来的增量退订/下单操作。
 
 `menu_store.py`
 负责共享菜谱的落盘与读取。pending order 只保存 `menu_ref` 指向 `data/menus/<周一日期>.json`，不重复保存整份菜单。
@@ -267,13 +267,12 @@ pending order 的每一天只保存：
 
 1. 首页点击“每日菜谱 / 订单修改”，打开 `/orders/editor`
 2. 选择开始/结束日期后，前端调用 `/api/orders/overview`
-3. `server.api_orders_overview` 调用每日菜谱接口 `getWeekBookData`，再用菜品查询接口 `getOrderList?querytype=1` 补充价格
+3. `server.api_orders_overview` 调用每日菜谱接口 `getWeekBookData`，再用菜品查询接口 `getOrderList?querytype=1` 补充价格，并为每道已订菜品附上明细 `detail_id`
 4. 点击某个日期/餐次时，前端调用 `/api/orders/day_menu`，后端用 `getOrderFoodList` 拉取完整菜单
-5. 用户修改某天各餐的菜品后点击“提交修改”，前端调用 `/api/orders/apply`
-6. `order_service.apply_order_changes` 拉取系统当前 active 菜品，与提交的菜单比对
-7. 先对多出来/不在新菜单中的菜品调用 `cancelOrderDetail` 退餐
-8. 再对缺少的菜品调用 `setOrder` 定餐
-9. 最后再次调用 `getOrderList?querytype=1` 确认结果，返回取消、提交和失败列表
+5. 用户修改某天各餐的菜品后点击“提交修改”，前端自行把“原始已订数据”和修改后的数据做 diff，得到要退订的 `detail_id` 和要新订的菜品，调用 `/api/orders/apply`
+6. `order_service.apply_order_changes` 只执行前端给出的操作：对 `cancel` 逐条调用 `cancelOrderDetail`，对 `order` 按日期分组调用 `setOrder`
+7. 服务端不再拉取菜单，也不再自行比对或退订任何未明确指定的菜品，因此某个菜（如午餐售罄）不会牵连其它餐次
+8. 最后只对新提交的菜品调用 `getOrderList?querytype=1` 确认结果，返回取消、提交和失败列表
 
 ## 外部接口说明
 
@@ -416,7 +415,7 @@ curl -X POST 'http://wxdc.szsy.cn/api/orderdata/getOrderList?userno=<USER_NO>&st
 `wxapi.get_order_details`
 
 用途：
-查询订单中每个菜品的实际状态，用于提交后确认、页面刷新和“先退后定”的差异比对。
+查询订单中每个菜品的实际状态，用于提交后确认、页面刷新和提供可退订的明细 `detail_id`。
 
 脱敏后的请求示例：
 

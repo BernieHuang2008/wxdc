@@ -62,6 +62,8 @@ class AuthInfo:
     user_no = None
     token = None
     jsessionid = None
+    emp_id = None
+    emp_type = None
 
     def __init__(self, openid=None):
         # Every auth session gets its own random openid to avoid collisions
@@ -71,6 +73,8 @@ class AuthInfo:
         self.user_no = None
         self.token = None
         self.jsessionid = None
+        self.emp_id = None
+        self.emp_type = None
 
     @property
     def openid(self):
@@ -95,8 +99,11 @@ class AuthInfo:
             response.raise_for_status()
             
             auth_data = response.json()
-            self.center_id = str(auth_data.get("result").get("centerId"))
-            self.token = auth_data.get("result").get("token")
+            result = auth_data.get("result") or {}
+            self.center_id = str(result.get("centerId"))
+            self.token = result.get("token")
+            self.emp_id = result.get("empId")
+            self.emp_type = result.get("empType")
             print(auth_data)
            # self.jsessionid = auth_data.get("result").get("jsessionid")
             
