@@ -2,7 +2,6 @@ import json
 import os
 
 from config_utils import (
-    REQ_FILE,
     USERS_DIR,
     WECHAT_CENTER_ID,
     WECHAT_JSESSIONID,
@@ -73,7 +72,6 @@ def login_or_register(userno, pwd):
             "center_id": WECHAT_CENTER_ID,
             "pwd": pwd,
             "jsessionid": WECHAT_JSESSIONID,
-            "req": REQ_FILE.read_text(encoding="utf-8") if REQ_FILE.exists() else "",
             "spec_conf_date": "",
             "order_date": {},
             "email": "",

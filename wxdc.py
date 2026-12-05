@@ -550,8 +550,18 @@ def run_one(user_file, week="current"):
 
 
 def schedule_run(week="current"):
-    user_files = USERS_DIR.glob("*.json")
-    for user_file in user_files:
+    for user_file in USERS_DIR.glob("*.json"):
+        try:
+            with open(user_file, "r", encoding="utf-8") as f:
+                user_data = json.load(f)
+        except (OSError, json.JSONDecodeError) as exc:
+            logging.warning("读取用户配置失败 %s: %s", user_file, exc)
+            continue
+
+        if not user_data.get("allow_use_ai"):
+            logging.info("跳过用户 %s：未启用 allow_use_ai", user_file.name)
+            continue
+
         run_one(user_file, week=week)
 
 

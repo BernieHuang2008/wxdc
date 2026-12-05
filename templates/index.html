@@ -10,11 +10,23 @@
     <h1>WXDC Order Manager</h1>
     <h4 id="userInfo" class="text-secondary mt-2">User NO: {{ user_no }}</h4>
     <div class="list-group mt-4">
+        {% if ai_enabled %}
         <a href="/pending_orders" class="list-group-item list-group-item-action">View/Edit Pending Orders</a>
+        {% else %}
+        <a class="list-group-item list-group-item-action disabled text-secondary" aria-disabled="true" title="需要开启 AI 订餐权限">View/Edit Pending Orders</a>
+        {% endif %}
         <a href="/orders/editor" class="list-group-item list-group-item-action">每日菜谱 / 订单修改</a>
+        {% if ai_enabled %}
         <a href="/config/dates" class="list-group-item list-group-item-action">订餐日期配置</a>
+        {% else %}
+        <a class="list-group-item list-group-item-action disabled text-secondary" aria-disabled="true" title="需要开启 AI 订餐权限">订餐日期配置</a>
+        {% endif %}
         <a href="/qfan" class="list-group-item list-group-item-action">抢菜配置</a>
+        {% if ai_enabled %}
         <a href="/config/req" class="list-group-item list-group-item-action">修改订餐规则</a>
+        {% else %}
+        <a class="list-group-item list-group-item-action disabled text-secondary" aria-disabled="true" title="需要开启 AI 订餐权限">修改订餐规则</a>
+        {% endif %}
         <a href="/help" class="list-group-item list-group-item-action">使用帮助 / Help</a>
         <a href="/logout" class="list-group-item list-group-item-action text-danger mt-3">退出登录</a>
     </div>

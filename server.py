@@ -59,15 +59,45 @@ PUBLIC_ENDPOINTS = {
     'static',
 }
 
+# Features that depend on AI-generated orders / AI configuration.
+AI_ENDPOINTS = {
+    'latest_orders',
+    'list_pending_orders',
+    'view_order',
+    'update_order',
+    'pending_order_status',
+    'submit_order',
+    'submit_order_from_email',
+    'config_dates',
+    'api_config_order_date',
+    'api_config_auto_submit',
+    'add_date',
+    'delete_date',
+    'config_req',
+}
+
+
+def ai_features_enabled(user_no):
+    user_data, _ = load_user_data(user_no)
+    return bool(user_data and user_data.get('allow_use_ai'))
+
 
 @app.before_request
 def enforce_auth():
     if request.endpoint is None or request.endpoint in PUBLIC_ENDPOINTS:
         return None
-    if not check_perm():
+    user_no = check_perm()
+    if not user_no:
         if request.path.startswith('/api/') or request.path.startswith('/submit_order'):
             return jsonify({'success': False, 'message': 'Unauthorized'}), 401
         return redirect(url_for('index'))
+    if request.endpoint in AI_ENDPOINTS and not ai_features_enabled(user_no):
+        if request.path.startswith('/api/') or request.path.startswith('/submit_order'):
+            return jsonify({
+                'success': False,
+                'message': '该功能需要开启 AI 订餐权限。',
+            }), 403
+        return "Forbidden: 该功能需要开启 AI 订餐权限。", 403
     return None
 
 
@@ -230,7 +260,11 @@ def index():
     user_no = check_perm()
     if not user_no:
         return render_template('login.html')
-    return render_template('index.html', user_no=user_no)
+    return render_template(
+        'index.html',
+        user_no=user_no,
+        ai_enabled=ai_features_enabled(user_no),
+    )
 
 
 @app.route('/login')
