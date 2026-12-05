@@ -570,6 +570,9 @@ QFAN_HISTORY_WEEKS = 5
 QFAN_WISH_MAX_LEN = 6
 QFAN_SLOT_COUNT = 2
 QFAN_WISHES_PER_SLOT = 3
+# A meal must expose more than this many orderable dishes; a not-yet-updated
+# menu often only shows a single always-present set meal (套餐).
+QFAN_MIN_DISHES_PER_MEAL = 5
 
 
 def default_priority_for_userno(user_no):
@@ -757,6 +760,31 @@ def _qfan_unbind(authinfo):
         logging.exception("抢菜：微信解绑失败 (%s)", authinfo.user_no)
 
 
+def _qfan_orderable_foods(menu, meal_key):
+    return [
+        food
+        for food in (menu.get(meal_key) or [])
+        if isinstance(food, dict)
+        and food.get("id")
+        and food.get("name")
+        and not food.get("ydflag")
+    ]
+
+
+def _qfan_menu_ready(menu):
+    """Only treat the menu as released once a meal has real dishes.
+
+    An outdated menu can still expose a single always-present set meal, so a
+    meal must contain more than QFAN_MIN_DISHES_PER_MEAL orderable dishes.
+    """
+    if not menu:
+        return False
+    for meal_key, _meal_code in wxapi.MEAL_TYPES:
+        if len(_qfan_orderable_foods(menu, meal_key)) > QFAN_MIN_DISHES_PER_MEAL:
+            return True
+    return False
+
+
 def _qfan_wait_for_menu(authinfo, target_date, timeout):
     interval = QFAN_POLL_INTERVAL
     date_str = target_date.isoformat()
@@ -774,11 +802,15 @@ def _qfan_wait_for_menu(authinfo, target_date, timeout):
             logging.warning("抢菜：获取 %s 菜单失败: %s", date_str, exc)
             menu = None
 
-        if menu and any(menu.get(meal_key) for meal_key, _ in wxapi.MEAL_TYPES):
+        if _qfan_menu_ready(menu):
             logging.info("抢菜：已获取到 %s 的菜单", date_str)
             return menu
 
-        logging.info("抢菜：%s 的菜单尚未发布，%s 秒后重试", date_str, interval)
+        logging.info(
+            "抢菜：%s 的菜单尚未发布（或仍为套餐占位），%s 秒后重试",
+            date_str,
+            interval,
+        )
         if timeout:
             remaining = timeout - (time.monotonic() - started)
             if remaining <= 0:
@@ -792,14 +824,7 @@ def _qfan_wait_for_menu(authinfo, target_date, timeout):
 def _qfan_build_orders(menu, slots):
     orders = []
     for meal_key, meal_code in wxapi.MEAL_TYPES:
-        foods = [
-            food
-            for food in (menu.get(meal_key) or [])
-            if isinstance(food, dict)
-            and food.get("id")
-            and food.get("name")
-            and not food.get("ydflag")
-        ]
+        foods = _qfan_orderable_foods(menu, meal_key)
         for wishes in slots:
             chosen = None
             for wish in wishes:
