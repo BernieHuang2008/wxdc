@@ -37,8 +37,8 @@
             <div class="d-flex align-items-center gap-2 flex-wrap">
                 <button type="submit" class="btn btn-primary btn-sm">保存</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" id="debugPromptBtn">
-                    调试
-                    <span class="info-tip" tabindex="0">i<span class="info-tip-text">把当前的订餐规则、系统提示词和最近一周的菜单拼成完整的提示词，用你自己的 DeepSeek 网页账号去询问，不消耗服务器 API。</span></span>
+                    测试
+                    <span class="info-tip" tabindex="0">i<span class="info-tip-text">在 chat.deepseek.com 测试你的prompt</span></span>
                 </button>
                 <span id="debugStatus" class="small text-muted"></span>
             </div>
@@ -57,16 +57,10 @@
             }
 
             debugBtn.addEventListener('click', async function () {
-                // Open the tab synchronously so popup blockers allow it, then
-                // fill in the URL once the prompt is ready.
-                const deepseekWindow = window.open('about:blank', '_blank');
-                if (deepseekWindow) {
-                    try { deepseekWindow.opener = null; } catch (err) {}
-                }
-
                 debugBtn.disabled = true;
                 setDebugStatus('正在生成调试提示词...');
 
+                var deepseekWindow=0;
                 try {
                     const response = await fetch('/api/debug_prompt', {
                         method: 'POST',
@@ -78,7 +72,7 @@
                         throw new Error(result.message || '生成失败');
                     }
 
-                    const prompt = result.prompt || '';
+                    const prompt = result.prompt || '生成失败';
 
                     let copied = false;
                     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -90,7 +84,14 @@
                         }
                     }
 
-                    const url = 'https://chat.deepseek.com/?q=' + encodeURIComponent(prompt);
+                // Open the tab synchronously so popup blockers allow it, then
+                // fill in the URL once the prompt is ready.
+                deepseekWindow = window.open('about:blank', '_blank');
+                if (deepseekWindow) {
+                    try { deepseekWindow.opener = null; } catch (err) {}
+                }
+
+                    const url = 'https://chat.deepseek.com/?q=【请将你的提示词粘贴于此！（已自动复制）】';
                     if (deepseekWindow) {
                         deepseekWindow.location.href = url;
                     } else {
