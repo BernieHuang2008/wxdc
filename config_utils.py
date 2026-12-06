@@ -18,7 +18,7 @@ CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", DATA_DIR / "config.yaml")).reso
 DEFAULT_CONFIG = {
     "app": {
         "secret_key": "supersecretkey",
-        "base_url": "https://wxdc_backend.berniehg.top",
+        "base_url": "https://wxdc.berniehg.top",
         "static_base_url": "https://berniehuang2008.github.io/wxdc",
         "port": 5008,
     },
