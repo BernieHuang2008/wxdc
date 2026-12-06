@@ -5,6 +5,7 @@ import json
 import os
 import random
 import string
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from wxdc_bind import BindWeChat, UnBindWeChat, generate_jsessionid
 import time
@@ -657,6 +658,11 @@ QFAN_HISTORY_WEEKS = 5
 QFAN_WISH_MAX_LEN = 6
 QFAN_SLOT_COUNT = 2
 QFAN_WISHES_PER_SLOT = 3
+# Wish weights: 志愿一 3、志愿二 2、志愿三 1.  Used when several users compete
+# for the same dish at different wish ranks.
+QFAN_WISH_WEIGHTS = (3, 2, 1)
+# Available portions = (maxcount - ydcount - ordernum) * 1.2.
+QFAN_STOCK_MULTIPLIER = 1.2
 # A meal must expose more than this many orderable dishes; a not-yet-updated
 # menu often only shows a single always-present set meal (套餐).
 QFAN_MIN_DISHES_PER_MEAL = 5
@@ -903,32 +909,145 @@ def _qfan_wait_for_menu(authinfo, target_date, timeout):
             time.sleep(interval)
 
 
-def _qfan_build_orders(menu, slots):
-    orders = []
+def _qfan_remaining_capacity(food):
+    """Available portions for a dish: (maxcount - ydcount - ordernum) * 1.1.
+
+    ``None`` means the menu did not expose stock numbers, so the dish is
+    treated as unlimited.  ``ordernum`` is the current user's own ordered
+    quantity and is subtracted when present.
+    """
+    try:
+        maxcount = float(food.get("maxcount"))
+        ydcount = float(food.get("ydcount"))
+    except (TypeError, ValueError):
+        return None
+    try:
+        ordernum = float(food.get("ordernum") or 0)
+    except (TypeError, ValueError):
+        ordernum = 0.0
+
+    remaining = maxcount - ydcount - ordernum
+    if remaining < 0:
+        remaining = 0
+    return int(remaining * QFAN_STOCK_MULTIPLIER)
+
+
+def _qfan_meal_capacities(menu):
+    """Build ``{meal: {food_id: available_portion}}`` from the menu snapshot."""
+    capacities = {}
+    for meal_key, _meal_code in wxapi.MEAL_TYPES:
+        capacities[meal_key] = {
+            food.get("id"): _qfan_remaining_capacity(food)
+            for food in _qfan_orderable_foods(menu, meal_key)
+        }
+    return capacities
+
+
+def _qfan_match_food(wish, foods, capacities):
+    """Return the first dish whose name contains ``wish`` and still has stock."""
+    if not wish or len(wish) > QFAN_WISH_MAX_LEN:
+        return None
+    for food in foods:
+        if wish not in str(food.get("name")):
+            continue
+        capacity = capacities.get(food.get("id"))
+        if capacity is None or capacity > 0:
+            return food
+    return None
+
+
+def _qfan_weighted_sample(candidates, count):
+    """Draw ``count`` candidates without replacement, weighted by wish rank."""
+    pool = list(candidates)
+    chosen = []
+    while pool and len(chosen) < count:
+        weights = [QFAN_WISH_WEIGHTS[rank] for _slot_key, rank, _food in pool]
+        picked = random.choices(pool, weights=weights, k=1)[0]
+        chosen.append(picked)
+        pool.remove(picked)
+    return chosen
+
+
+def _qfan_allocate_meal(foods, slot_requests, capacities):
+    """Assign at most one dish per slot for a single meal.
+
+    ``slot_requests`` is a list of ``(slot_key, wishes)``.  Every slot bids its
+    best still-feasible wish.  When a dish is oversubscribed the winners are
+    drawn weighted by wish rank (志愿一 3、志愿二 2、志愿三 1), and the losers
+    fall back to their next wish in the following round.  ``capacities`` is
+    mutated in place so upper priority tiers consume the shared stock first.
+    """
+    assigned = {}
+    pending = list(slot_requests)
+
+    while pending:
+        proposals = {}
+        for slot_key, wishes in pending:
+            for rank in range(QFAN_WISHES_PER_SLOT):
+                food = _qfan_match_food(wishes[rank], foods, capacities)
+                if food is not None:
+                    proposals.setdefault(food.get("id"), []).append(
+                        (slot_key, rank, food)
+                    )
+                    break
+
+        if not proposals:
+            break
+
+        made_progress = False
+        for food_id, candidates in proposals.items():
+            if not candidates:
+                continue
+            capacity = capacities.get(food_id)
+            if capacity is None or len(candidates) <= capacity:
+                chosen = candidates
+            else:
+                chosen = _qfan_weighted_sample(candidates, capacity)
+
+            if capacity is not None:
+                capacities[food_id] = max(capacity - len(chosen), 0)
+
+            for slot_key, _rank, food in chosen:
+                if slot_key not in assigned:
+                    assigned[slot_key] = food
+                    made_progress = True
+
+        if not made_progress:
+            break
+
+        pending = [
+            (slot_key, wishes)
+            for slot_key, wishes in pending
+            if slot_key not in assigned
+        ]
+
+    return assigned
+
+
+def _qfan_build_tier_orders(tier, menu, capacities):
+    """Allocate every meal for one priority tier and return per-user orders."""
+    orders_by_index = {index: [] for index in range(len(tier))}
     for meal_key, meal_code in wxapi.MEAL_TYPES:
         foods = _qfan_orderable_foods(menu, meal_key)
-        for wishes in slots:
-            chosen = None
-            for wish in wishes:
-                if not wish or len(wish) > QFAN_WISH_MAX_LEN:
-                    continue
-                for food in foods:
-                    if wish in str(food.get("name")):
-                        chosen = food
-                        break
-                if chosen is not None:
-                    break
-            if chosen is not None:
-                orders.append(
-                    {
-                        "meal": meal_key,
-                        "meal_code": meal_code,
-                        "id": chosen.get("id"),
-                        "name": chosen.get("name"),
-                        "price": chosen.get("price"),
-                    }
-                )
-    return orders
+        slot_requests = []
+        for index, member in enumerate(tier):
+            for slot_index, wishes in enumerate(member["slots"]):
+                slot_requests.append(((index, slot_index), wishes))
+
+        assigned = _qfan_allocate_meal(
+            foods, slot_requests, capacities[meal_key]
+        )
+        for (index, _slot_index), food in assigned.items():
+            orders_by_index[index].append(
+                {
+                    "meal": meal_key,
+                    "meal_code": meal_code,
+                    "id": food.get("id"),
+                    "name": food.get("name"),
+                    "price": food.get("price"),
+                }
+            )
+    return orders_by_index
 
 
 def _qfan_submit(authinfo, target_date, orders):
@@ -1003,8 +1122,16 @@ def run_qfan(timeout=0):
     prepared = []
     for user_data in candidates:
         authinfo = _qfan_prepare(user_data)
-        if authinfo is not None:
-            prepared.append((user_data, authinfo))
+        if authinfo is None:
+            continue
+        prepared.append(
+            {
+                "user_data": user_data,
+                "authinfo": authinfo,
+                "priority": get_user_priority(user_data),
+                "slots": _normalize_qfan_slots(user_data.get("qfan_slots")),
+            }
+        )
 
     if not prepared:
         logging.error("抢菜：没有可用的用户认证信息，退出")
@@ -1012,28 +1139,65 @@ def run_qfan(timeout=0):
 
     menu = None
     try:
-        menu = _qfan_wait_for_menu(prepared[0][1], target_date, timeout)
+        menu = _qfan_wait_for_menu(prepared[0]["authinfo"], target_date, timeout)
         if menu is None:
             logging.error("抢菜：未能获取目标菜单，退出")
             return
 
+        # Stock is shared across priority tiers: upper tiers consume it first.
+        capacities = _qfan_meal_capacities(menu)
         grabbed = False
-        for user_data, authinfo in prepared:
+        cursor = 0
+        while cursor < len(prepared):
+            priority = prepared[cursor]["priority"]
+            tier = []
+            while cursor < len(prepared) and prepared[cursor]["priority"] == priority:
+                tier.append(prepared[cursor])
+                cursor += 1
+
+            logging.info(
+                "抢菜：开始 Priority=%s 层级，共 %d 位用户",
+                priority,
+                len(tier),
+            )
+
             try:
-                slots = _normalize_qfan_slots(user_data.get("qfan_slots"))
-                orders = _qfan_build_orders(menu, slots)
-                if _qfan_submit(authinfo, target_date, orders) and not grabbed:
-                    _record_qfan_time(target_date)
-                    grabbed = True
+                orders_by_index = _qfan_build_tier_orders(tier, menu, capacities)
+
+                # Same tier: build every request first, then fire them together.
+                with ThreadPoolExecutor(max_workers=max(1, len(tier))) as executor:
+                    futures = {
+                        executor.submit(
+                            _qfan_submit,
+                            member["authinfo"],
+                            target_date,
+                            orders_by_index[tier_index],
+                        ): member
+                        for tier_index, member in enumerate(tier)
+                    }
+                    for future in as_completed(futures):
+                        member = futures[future]
+                        try:
+                            ok = future.result()
+                        except Exception:
+                            logging.exception(
+                                "抢菜：处理用户 %s 失败，继续",
+                                member["user_data"].get("UserNO"),
+                            )
+                            ok = False
+                        if ok and not grabbed:
+                            _record_qfan_time(target_date)
+                            grabbed = True
             except Exception:
-                logging.exception(
-                    "抢菜：处理用户 %s 失败，继续下一位", user_data.get("UserNO")
-                )
+                logging.exception("抢菜：Priority=%s 层级处理失败，继续下一层", priority)
+
+            # The next tier only starts after every request above has returned.
+            logging.info("抢菜：Priority=%s 层级已全部返回", priority)
 
         _update_qfan_history(menu, target_date)
     finally:
-        for _user_data, authinfo in prepared:
-            _qfan_unbind(authinfo)
+        for member in prepared:
+            _qfan_unbind(member["authinfo"])
 
 
 if __name__ == "__main__":
