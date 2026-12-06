@@ -293,10 +293,10 @@ class AutoOrder:
 
         # Weekly Canteen Menu:
         {json.dumps(prompt_menus, ensure_ascii=False)}
-        """
+        """, prompt_menus
 
     def auto_order_week(self, weekly_data):
-        prompt = self.build_prompt(weekly_data)
+        prompt, prompt_menus = self.build_prompt(weekly_data)
 
         logging.info("Prompt to LLM: %s", prompt)
 
@@ -403,7 +403,7 @@ def build_debug_prompt(user_data, requirement=None):
     weekly_data = gather_week_menus_for_prompt(user_data)
     auto_order = AutoOrder()
     auto_order.requirement = requirement if requirement is not None else user_data.get("req", "")
-    return auto_order.build_prompt(weekly_data)
+    return auto_order.build_prompt(weekly_data)[0]
 
 
 canteen_menu_lazy_fetch_cache = {}
