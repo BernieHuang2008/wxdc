@@ -19,6 +19,7 @@ DEFAULT_CONFIG = {
     "app": {
         "secret_key": "supersecretkey",
         "base_url": "https://wxdc_backend.berniehg.top",
+        "static_base_url": "https://berniehuang2008.github.io/wxdc",
         "port": 5008,
     },
     "cron": {
@@ -40,7 +41,6 @@ DEFAULT_CONFIG = {
         "api_base_url": "http://wxdc.szsy.cn",
         "center_id": "9053",
         "open_id": "",
-        "jsessionid": "",
         "bind_password": "",
         "default_user_no": "2241112",
         "default_token": "",
@@ -112,6 +112,7 @@ def resolve_data_path(value, default=None):
 
 APP_SECRET_KEY = get_config("app", "secret_key", default=DEFAULT_CONFIG["app"]["secret_key"])
 WEB_BASE_URL = get_config("app", "base_url", default=DEFAULT_CONFIG["app"]["base_url"])
+STATIC_BASE_URL = get_config("app", "static_base_url", default=DEFAULT_CONFIG["app"]["static_base_url"]).rstrip("/")
 APP_PORT = int(get_config("app", "port", default=DEFAULT_CONFIG["app"]["port"]))
 CRON_SCHEDULE = get_config("cron", "schedule", default=DEFAULT_CONFIG["cron"]["schedule"])
 CRON_SCHEDULE_NEXT = get_config("cron", "schedule_next", default=DEFAULT_CONFIG["cron"]["schedule_next"])
@@ -127,7 +128,6 @@ DKIM_DOMAIN = get_config("email", "dkim", "domain", default=DEFAULT_CONFIG["emai
 API_BASE_URL = get_config("wechat", "api_base_url", default=DEFAULT_CONFIG["wechat"]["api_base_url"])
 WECHAT_CENTER_ID = get_config("wechat", "center_id", default=DEFAULT_CONFIG["wechat"]["center_id"])
 WECHAT_OPEN_ID = get_config("wechat", "open_id", default=DEFAULT_CONFIG["wechat"]["open_id"])
-WECHAT_JSESSIONID = get_config("wechat", "jsessionid", default=DEFAULT_CONFIG["wechat"]["jsessionid"])
 WECHAT_BIND_PASSWORD = get_config("wechat", "bind_password", default=DEFAULT_CONFIG["wechat"]["bind_password"])
 WECHAT_DEFAULT_USER_NO = get_config("wechat", "default_user_no", default=DEFAULT_CONFIG["wechat"]["default_user_no"])
 WECHAT_DEFAULT_TOKEN = get_config("wechat", "default_token", default=DEFAULT_CONFIG["wechat"]["default_token"])

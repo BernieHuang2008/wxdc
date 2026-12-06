@@ -6,7 +6,7 @@ import os
 import random
 import string
 from pathlib import Path
-from wxdc_bind import BindWeChat, UnBindWeChat
+from wxdc_bind import BindWeChat, UnBindWeChat, generate_jsessionid
 import time
 from datetime import date, datetime, timedelta
 from config_utils import (
@@ -67,13 +67,13 @@ class AuthInfo:
     emp_type = None
 
     def __init__(self, openid=None):
-        # Every auth session gets its own random openid to avoid collisions
-        # between concurrent runs / accounts.
+        # Every auth session gets its own random openid and JSESSIONID to avoid
+        # collisions between concurrent runs / accounts.
         self._openid = openid or generate_openid()
         self.center_id = "9053"
         self.user_no = None
         self.token = None
-        self.jsessionid = None
+        self.jsessionid = generate_jsessionid()
         self.emp_id = None
         self.emp_type = None
 
@@ -353,9 +353,9 @@ def gather_week_menus_for_prompt(user_data, target_monday=None):
                 open_id=authinfo.openid,
                 userno=user_no,
                 pwd=user_data.get("pwd"),
+                jsessionid=authinfo.jsessionid,
             )
             authinfo.auth_by_openid()
-            authinfo.jsessionid = user_data.get("jsessionid")
             if not authinfo.token:
                 raise RuntimeError("Authentication failed: empty token")
             for offset in range(7):
@@ -437,13 +437,13 @@ def run_one(user_file, week="current"):
             open_id=authinfo.openid,
             userno=user_data.get("UserNO"),
             pwd=user_data.get("pwd"),
+            jsessionid=authinfo.jsessionid,
         )
     except Exception as e:
         logging.exception("Failed to bind WeChat.")
         return
 
     authinfo.auth_by_openid()
-    authinfo.jsessionid = user_data.get("jsessionid")
 
     next_monday = date.today() + timedelta(days=(7 - date.today().weekday()))
     week_offset = 7 if week == "next" else 0
@@ -818,13 +818,13 @@ def _qfan_prepare(user_data):
             open_id=authinfo.openid,
             userno=user_data.get("UserNO"),
             pwd=user_data.get("pwd"),
+            jsessionid=authinfo.jsessionid,
         )
     except Exception:
         logging.exception("抢菜：微信绑定失败 (%s)", user_data.get("UserNO"))
         return None
 
     authinfo.auth_by_openid()
-    authinfo.jsessionid = user_data.get("jsessionid")
     if user_data.get("center_id"):
         authinfo.center_id = str(user_data.get("center_id"))
 

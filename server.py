@@ -2,7 +2,7 @@ import re
 from collections import Counter, defaultdict
 from html import escape
 
-from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_from_directory
+from flask import Flask, render_template, request, redirect, url_for, flash, jsonify
 import os
 import json
 from datetime import datetime, timedelta
@@ -10,13 +10,19 @@ import register
 import menu_store
 import order_service
 import wxapi
-from config_utils import APP_PORT, APP_SECRET_KEY, PENDING_ORDERS_DIR, REQ_FILE, SPEC_CONF_DATE_FILE, USERS_DIR
+from wxdc import get_user_priority
+from config_utils import APP_PORT, APP_SECRET_KEY, PENDING_ORDERS_DIR, REQ_FILE, SPEC_CONF_DATE_FILE, STATIC_BASE_URL, USERS_DIR
 
 app = Flask(__name__)
 app.secret_key = APP_SECRET_KEY  # Needed for flash messages
 
 LOGIN_COOKIE_MAX_AGE = 60 * 60 * 24 * 365 * 100
 USER_NO_PATTERN = re.compile(r'[0-9A-Za-z_]+')
+
+
+@app.context_processor
+def inject_static_base_url():
+    return {'static_base_url': STATIC_BASE_URL}
 
 
 def check_perm(filename=None):
@@ -149,6 +155,14 @@ def save_user_data(user_file, user_data):
         json.dump(user_data, f, ensure_ascii=False, indent=4)
 
 
+def format_priority(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return value
+    return int(number) if number.is_integer() else number
+
+
 def format_orderdata_from_pending_order(data):
     return order_service.format_orderdata_from_pending_order(data)
 
@@ -268,6 +282,8 @@ def index():
         'index.html',
         user_no=user_no,
         user_name=(user_data or {}).get('name') or '',
+        user_emp_id=(user_data or {}).get('emp_id') or '',
+        priority=format_priority(get_user_priority(user_data or {})),
         ai_enabled=bool(user_data and user_data.get('allow_use_ai')),
     )
 
@@ -314,7 +330,7 @@ def logout():
 
 @app.route('/help')
 def help_page():
-    return send_from_directory(os.path.dirname(os.path.abspath(__file__)), 'USER_MANUAL.html')
+    return redirect(f"{STATIC_BASE_URL}/USER_MANUAL.html")
 
 @app.route('/pending_orders')
 def list_pending_orders():
@@ -843,6 +859,7 @@ def qfan_page():
         'qfan.html',
         qfan_enabled=bool(user_data.get('qfan')),
         qfan_slots=_normalize_qfan_slots_for_ui(user_data.get('qfan_slots')),
+        priority=format_priority(get_user_priority(user_data)),
     )
 
 

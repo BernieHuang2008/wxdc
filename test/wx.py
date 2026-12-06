@@ -130,7 +130,7 @@ def wechat():
                         reply_content = f"[Session: {session_id}] 正在验证账户，请稍候...\n（若长时间未回复，请检查网络或重新注册）"
                         
                         # 同步验证（会阻塞本次请求，如超时可改异步，这里按照示例逻辑直接调用）
-                        is_valid = register.check_account(userno, pwd)
+                        is_valid, _, _ = register.check_account(userno, pwd)
                         if is_valid:
                             complete_registration(userno, pwd, from_user)
                             
