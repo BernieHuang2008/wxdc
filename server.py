@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 import register
 import menu_store
 import order_service
+import qfan_status
 import wxapi
 from wxdc import get_user_priority
 from config_utils import APP_PORT, APP_SECRET_KEY, PENDING_ORDERS_DIR, REQ_FILE, SPEC_CONF_DATE_FILE, STATIC_BASE_URL, USERS_DIR
@@ -89,6 +90,34 @@ def ai_features_enabled(user_no):
     return bool(user_data and user_data.get('allow_use_ai'))
 
 
+# Endpoints that contact the ordering system with the user's account. While the
+# qfan process holds the account, any of these triggers a rebind and kicks it
+# off (顶号), so they are refused for the affected users.
+QFAN_BLOCKED_ENDPOINTS = {
+    'pending_order_status',
+    'submit_order',
+    'submit_order_from_email',
+    'api_orders_overview',
+    'api_orders_day_menu',
+    'api_orders_apply',
+}
+
+QFAN_BLOCKED_MESSAGE = (
+    '抢菜程序正在使用你的账号，暂时不能进行该操作，'
+    '否则会重新绑定账号并导致抢菜掉线（顶号）。请等抢菜结束后再试。'
+)
+
+
+def qfan_blocked_response():
+    if request.path.startswith('/api/') or request.path.startswith('/submit_order'):
+        return jsonify({
+            'success': False,
+            'message': QFAN_BLOCKED_MESSAGE,
+            'qfan_running': True,
+        }), 423
+    return QFAN_BLOCKED_MESSAGE, 423
+
+
 @app.before_request
 def enforce_auth():
     if request.endpoint is None or request.endpoint in PUBLIC_ENDPOINTS:
@@ -98,6 +127,8 @@ def enforce_auth():
         if request.path.startswith('/api/') or request.path.startswith('/submit_order'):
             return jsonify({'success': False, 'message': 'Unauthorized'}), 401
         return redirect(url_for('index'))
+    if request.endpoint in QFAN_BLOCKED_ENDPOINTS and qfan_status.is_bound(user_no):
+        return qfan_blocked_response()
     if request.endpoint in AI_ENDPOINTS and not ai_features_enabled(user_no):
         if request.path.startswith('/api/') or request.path.startswith('/submit_order'):
             return jsonify({
@@ -276,7 +307,10 @@ def index():
     if not user_no:
         return render_template('login.html')
     user_data, user_file = load_user_data(user_no)
-    if user_data is not None:
+    qfan_running = qfan_status.is_bound(user_no)
+    # Fetching the name hits the ordering system and would rebind the account
+    # (kicking the qfan session), so skip it while qfan holds the account.
+    if user_data is not None and not qfan_running:
         user_data = register.ensure_user_name(user_data, user_file)
     return render_template(
         'index.html',
@@ -285,6 +319,7 @@ def index():
         user_emp_id=(user_data or {}).get('emp_id') or '',
         priority=format_priority(get_user_priority(user_data or {})),
         ai_enabled=bool(user_data and user_data.get('allow_use_ai')),
+        qfan_running=qfan_running,
     )
 
 
@@ -304,6 +339,16 @@ def api_login():
         return jsonify({'success': False, 'message': '请输入学号和密码'}), 400
     if USER_NO_PATTERN.fullmatch(student_id) is None:
         return jsonify({'success': False, 'message': '学号格式不正确'}), 400
+
+    # Logging in binds the account to the school ordering system. If the qfan
+    # process currently holds this account, that would kick it off (顶号), so
+    # refuse until the run finishes.
+    if qfan_status.is_bound(student_id):
+        return jsonify({
+            'success': False,
+            'message': '抢菜程序正在使用该账号，抢菜结束前无法登录，以免导致抢菜掉线（顶号）。',
+            'qfan_running': True,
+        }), 423
 
     # Always validate against the school ordering system. Users are only created
     # or updated when the Bind API confirms the credentials are valid.
@@ -860,6 +905,7 @@ def qfan_page():
         qfan_enabled=bool(user_data.get('qfan')),
         qfan_slots=_normalize_qfan_slots_for_ui(user_data.get('qfan_slots')),
         priority=format_priority(get_user_priority(user_data)),
+        qfan_running=qfan_status.is_bound(user_no),
     )
 
 

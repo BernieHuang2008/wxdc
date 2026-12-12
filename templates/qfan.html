@@ -86,6 +86,12 @@
 
     <div class="wx-hint mb-3">Priority：{{ priority }}</div>
 
+    {% if qfan_running %}
+    <div class="alert alert-danger" role="alert">
+        抢菜程序正在使用你的账号。期间请勿登录学校订餐系统或进行下单、改单等操作，以免顶号导致抢菜失败。抢菜结束后即可正常使用。
+    </div>
+    {% endif %}
+
     <div class="panel p-3 mb-3">
         <div class="form-check form-switch mb-1">
             <input class="form-check-input" type="checkbox" id="qfanEnabled" {% if qfan_enabled %}checked{% endif %}>

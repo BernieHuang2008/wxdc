@@ -26,6 +26,7 @@ import wxutils
 import genorder_img, genorder_html
 import menu_store
 import order_service
+import qfan_status
 import wxapi
 
 def ask_llm(prompt: str) -> str:
@@ -1137,6 +1138,15 @@ def run_qfan(timeout=0):
         logging.error("抢菜：没有可用的用户认证信息，退出")
         return
 
+    # From here on every prepared account is bound to this process. Tell the
+    # web server so it can refuse requests that would rebind (kick) them.
+    try:
+        qfan_status.mark_running(
+            [member["user_data"].get("UserNO") for member in prepared]
+        )
+    except OSError:
+        logging.exception("抢菜：写入运行状态失败，主系统将无法拦截顶号操作")
+
     menu = None
     try:
         menu = _qfan_wait_for_menu(prepared[0]["authinfo"], target_date, timeout)
@@ -1196,6 +1206,10 @@ def run_qfan(timeout=0):
 
         _update_qfan_history(menu, target_date)
     finally:
+        try:
+            qfan_status.clear_running()
+        except OSError:
+            logging.exception("抢菜：清除运行状态失败")
         for member in prepared:
             _qfan_unbind(member["authinfo"])
 

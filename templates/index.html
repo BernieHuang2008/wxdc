@@ -17,6 +17,12 @@
             <a href="{{ static_base_url }}/USER_MANUAL.html" class="btn btn-outline-secondary btn-sm">使用帮助</a>
         </div>
 
+        {% if qfan_running %}
+        <div class="alert alert-danger py-2 px-3 mb-3 small">
+            抢菜程序正在使用你的账号。期间请勿下单、改单或查询订单，以免顶号导致抢菜失败。抢菜结束后即可正常使用。
+        </div>
+        {% endif %}
+
         {% if not ai_enabled %}
         <div class="alert alert-warning py-2 px-3 mb-3 small">
             你没有权限使用AI，想要使用AI的话，通过你的人脉找到我 :) 。
