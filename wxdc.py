@@ -1025,8 +1025,8 @@ def _qfan_allocate_meal(foods, slot_requests, capacities):
     return assigned
 
 
-def _qfan_build_tier_orders(tier, menu, capacities):
-    """Allocate every meal for one priority tier and return per-user orders."""
+def _qfan_build_tier_orders(tier, menu, capacities, order_date):
+    """Allocate every meal of one day for a priority tier."""
     orders_by_index = {index: [] for index in range(len(tier))}
     for meal_key, meal_code in wxapi.MEAL_TYPES:
         foods = _qfan_orderable_foods(menu, meal_key)
@@ -1041,6 +1041,7 @@ def _qfan_build_tier_orders(tier, menu, capacities):
         for (index, _slot_index), food in assigned.items():
             orders_by_index[index].append(
                 {
+                    "date": order_date.isoformat(),
                     "meal": meal_key,
                     "meal_code": meal_code,
                     "id": food.get("id"),
@@ -1051,13 +1052,13 @@ def _qfan_build_tier_orders(tier, menu, capacities):
     return orders_by_index
 
 
-def _qfan_submit(authinfo, target_date, orders):
+def _qfan_submit(authinfo, orders):
     if not orders:
         logging.info("抢菜：用户 %s 没有匹配到菜品", authinfo.user_no)
         return False
 
     data = ",".join(
-        f"{target_date.isoformat()}~{order['meal_code']}~{order['id']}~1~'"
+        f"{order['date']}~{order['meal_code']}~{order['id']}~1~'"
         for order in orders
     )
     try:
@@ -1147,15 +1148,42 @@ def run_qfan(timeout=0):
     except OSError:
         logging.exception("抢菜：写入运行状态失败，主系统将无法拦截顶号操作")
 
-    menu = None
     try:
-        menu = _qfan_wait_for_menu(prepared[0]["authinfo"], target_date, timeout)
-        if menu is None:
+        # Wednesday is only the release sentinel: once its menu is published
+        # the whole target week is out, so we can grab every day/meal.
+        sentinel_menu = _qfan_wait_for_menu(
+            prepared[0]["authinfo"], target_date, timeout
+        )
+        if sentinel_menu is None:
             logging.error("抢菜：未能获取目标菜单，退出")
             return
 
-        # Stock is shared across priority tiers: upper tiers consume it first.
-        capacities = _qfan_meal_capacities(menu)
+        week_start = target_date - timedelta(days=target_date.weekday())
+        day_menus = {}
+        for offset in range(7):
+            day = week_start + timedelta(days=offset)
+            day_str = day.isoformat()
+            if day == target_date:
+                menu = sentinel_menu
+            else:
+                try:
+                    menu = wxapi.get_order_food_list(
+                        prepared[0]["authinfo"], day_str
+                    )
+                except Exception as exc:
+                    logging.warning("抢菜：获取 %s 菜单失败: %s", day_str, exc)
+                    menu = None
+            if _qfan_menu_ready(menu):
+                day_menus[day] = menu
+            else:
+                logging.warning("抢菜：%s 的菜单未就绪，跳过", day_str)
+
+        # Stock is per dish per day and shared across priority tiers:
+        # upper tiers consume it first.
+        capacities = {
+            day: _qfan_meal_capacities(menu)
+            for day, menu in day_menus.items()
+        }
         grabbed = False
         cursor = 0
         while cursor < len(prepared):
@@ -1172,7 +1200,13 @@ def run_qfan(timeout=0):
             )
 
             try:
-                orders_by_index = _qfan_build_tier_orders(tier, menu, capacities)
+                orders_by_index = {index: [] for index in range(len(tier))}
+                for day, menu in day_menus.items():
+                    day_orders = _qfan_build_tier_orders(
+                        tier, menu, capacities[day], day
+                    )
+                    for index in range(len(tier)):
+                        orders_by_index[index].extend(day_orders[index])
 
                 # Same tier: build every request first, then fire them together.
                 with ThreadPoolExecutor(max_workers=max(1, len(tier))) as executor:
@@ -1180,7 +1214,6 @@ def run_qfan(timeout=0):
                         executor.submit(
                             _qfan_submit,
                             member["authinfo"],
-                            target_date,
                             orders_by_index[tier_index],
                         ): member
                         for tier_index, member in enumerate(tier)
@@ -1204,7 +1237,15 @@ def run_qfan(timeout=0):
             # The next tier only starts after every request above has returned.
             logging.info("抢菜：Priority=%s 层级已全部返回", priority)
 
-        _update_qfan_history(menu, target_date)
+        # Record the whole week's dish names so the WebUI hints span the same
+        # days we actually tried to grab.
+        combined_menu = {}
+        for menu in day_menus.values():
+            for meal_key, _meal_code in wxapi.MEAL_TYPES:
+                combined_menu.setdefault(meal_key, []).extend(
+                    menu.get(meal_key) or []
+                )
+        _update_qfan_history(combined_menu, target_date)
     finally:
         try:
             qfan_status.clear_running()
